@@ -1,0 +1,8 @@
+{
+  "name": "Toriq Digital Store",
+  "description": "Toko produk digital resmi penyedia Website, Game Edukasi, Template Canva, dan Template PowerPoint siap pakai dengan desain profesional.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
