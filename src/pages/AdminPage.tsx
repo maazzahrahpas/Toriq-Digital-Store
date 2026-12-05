@@ -29,6 +29,8 @@ import {
   Search, 
   Server,
   Terminal,
+  Eye,
+  EyeOff,
   X,
   XCircle
 } from 'lucide-react';
@@ -114,29 +116,36 @@ export const AdminPage: React.FC = () => {
   const [authMode, setAuthMode] = useState<'checking' | 'env' | 'claimed' | 'unclaimed'>('checking');
   const [passcode, setPasscode] = useState('');
   const [confirmPasscode, setConfirmPasscode] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
   const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState('');
 
+  const fetchAuthStatus = React.useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/auth/status');
+      const rawText = await res.text();
+      const json = rawText ? JSON.parse(rawText) : {};
+      if (json?.mode === 'env' || json?.mode === 'claimed' || json?.mode === 'unclaimed') {
+        setAuthMode(json.mode);
+      } else {
+        setAuthMode('env');
+      }
+    } catch {
+      setAuthMode('env');
+    }
+  }, []);
+
   React.useEffect(() => {
     if (isAuthenticated) return;
-    let active = true;
-    fetch('/api/admin/auth/status')
-      .then((res) => res.json())
-      .then((json) => {
-        if (!active) return;
-        if (json?.mode === 'env' || json?.mode === 'claimed' || json?.mode === 'unclaimed') {
-          setAuthMode(json.mode);
-        } else {
-          setAuthMode('env');
-        }
-      })
-      .catch(() => {
-        if (active) setAuthMode('env');
-      });
-    return () => {
-      active = false;
+    fetchAuthStatus();
+    const handleFocus = () => {
+      fetchAuthStatus();
     };
-  }, [isAuthenticated]);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [isAuthenticated, fetchAuthStatus]);
 
   // Active Console Section
   const [activeSection, setActiveSection] = useState<
@@ -245,6 +254,40 @@ export const AdminPage: React.FC = () => {
   const [couponForm, setCouponForm] = useState({ code: '', discountPercent: 15, minPurchase: 50000, validUntil: '2026-12-31' });
 
   // Handle Sign In (verified strictly on server)
+  const submitLoginRequest = async (passwordToVerify: string) => {
+    const res = await fetch('/api/admin/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: passwordToVerify })
+    });
+    const rawText = await res.text();
+    let json: { success?: boolean; token?: string; error?: string } = {};
+    try {
+      json = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      json = {};
+    }
+
+    if (res.ok && json.success && json.token) {
+      setAdminToken(json.token);
+      setPasscode('');
+      setConfirmPasscode('');
+      setAuthError('');
+      addToast('Selamat datang di Panel Manajemen Toriq Digital Store', 'success');
+      return;
+    }
+
+    if (res.status === 400 && json.error?.includes('belum diatur')) {
+      setAuthMode('unclaimed');
+    }
+    setAuthError(
+      json.error ||
+        (res.status >= 500
+          ? `Server autentikasi bermasalah (HTTP ${res.status}).`
+          : 'Kata sandi salah. Silakan periksa kembali kata sandi Anda.')
+    );
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!passcode.trim()) {
@@ -254,20 +297,7 @@ export const AdminPage: React.FC = () => {
     setIsAuthSubmitting(true);
     setAuthError('');
     try {
-      const res = await fetch('/api/admin/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: passcode })
-      });
-      const json = await res.json();
-      if (res.ok && json.success && json.token) {
-        setAdminToken(json.token);
-        setPasscode('');
-        setAuthError('');
-        addToast('Selamat datang di Panel Manajemen Toriq Digital Store', 'success');
-      } else {
-        setAuthError(json.error || 'Kata sandi salah. Silakan periksa kembali kata sandi Anda.');
-      }
+      await submitLoginRequest(passcode);
     } catch {
       setAuthError('Gagal menghubungi server autentikasi. Coba beberapa saat lagi.');
     } finally {
@@ -294,13 +324,24 @@ export const AdminPage: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: passcode })
       });
-      const json = await res.json();
+      const rawText = await res.text();
+      let json: { success?: boolean; token?: string; error?: string } = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = {};
+      }
+
       if (res.ok && json.success && json.token) {
         setAdminToken(json.token);
         setPasscode('');
         setConfirmPasscode('');
         setAuthError('');
         addToast('Kata sandi admin berhasil dibuat & sesi aktif!', 'success');
+      } else if (res.status === 409) {
+        // ADMIN_PASSCODE was configured while this tab was open — switch to login and verify
+        await fetchAuthStatus();
+        await submitLoginRequest(passcode);
       } else {
         setAuthError(json.error || 'Gagal menyimpan kata sandi administrator.');
       }
@@ -636,17 +677,27 @@ export const AdminPage: React.FC = () => {
                 <label className="block text-xs font-mono font-semibold text-neutral-400 mb-1.5 uppercase">
                   Kata Sandi Administrator Baru
                 </label>
-                <input
-                  type="password"
-                  placeholder="Minimal 6 karakter..."
-                  value={passcode}
-                  onChange={(e) => {
-                    setPasscode(e.target.value);
-                    setAuthError('');
-                  }}
-                  className="w-full px-4 py-3 bg-neutral-950 border border-neutral-800 focus:border-emerald-500 rounded-xl text-sm font-mono text-white placeholder-neutral-600 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                  autoFocus
-                />
+                <div className="relative">
+                  <input
+                    type={showPasscode ? 'text' : 'password'}
+                    placeholder="Minimal 6 karakter..."
+                    value={passcode}
+                    onChange={(e) => {
+                      setPasscode(e.target.value);
+                      setAuthError('');
+                    }}
+                    className="w-full pl-4 pr-11 py-3 bg-neutral-950 border border-neutral-800 focus:border-emerald-500 rounded-xl text-sm font-mono text-white placeholder-neutral-600 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPasscode((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-300 cursor-pointer"
+                    aria-label={showPasscode ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                  >
+                    {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -654,7 +705,7 @@ export const AdminPage: React.FC = () => {
                   Konfirmasi Kata Sandi
                 </label>
                 <input
-                  type="password"
+                  type={showPasscode ? 'text' : 'password'}
                   placeholder="Ulangi kata sandi..."
                   value={confirmPasscode}
                   onChange={(e) => {
@@ -686,17 +737,27 @@ export const AdminPage: React.FC = () => {
                 <label className="block text-xs font-mono font-semibold text-neutral-400 mb-1.5 uppercase">
                   Kata Sandi Akses Administrator
                 </label>
-                <input
-                  type="password"
-                  placeholder="Masukkan kata sandi..."
-                  value={passcode}
-                  onChange={(e) => {
-                    setPasscode(e.target.value);
-                    setAuthError('');
-                  }}
-                  className="w-full px-4 py-3 bg-neutral-950 border border-neutral-800 focus:border-emerald-500 rounded-xl text-sm font-mono text-white placeholder-neutral-600 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                  autoFocus
-                />
+                <div className="relative">
+                  <input
+                    type={showPasscode ? 'text' : 'password'}
+                    placeholder="Masukkan kata sandi..."
+                    value={passcode}
+                    onChange={(e) => {
+                      setPasscode(e.target.value);
+                      setAuthError('');
+                    }}
+                    className="w-full pl-4 pr-11 py-3 bg-neutral-950 border border-neutral-800 focus:border-emerald-500 rounded-xl text-sm font-mono text-white placeholder-neutral-600 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPasscode((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-300 cursor-pointer"
+                    aria-label={showPasscode ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                  >
+                    {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               {authError && (

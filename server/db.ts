@@ -221,8 +221,19 @@ function verifyAdminPasswordHash(password: string, storedHash: string): boolean 
   }
 }
 
+export function getConfiguredEnvPasscode(): string {
+  let raw = (process.env.ADMIN_PASSCODE || '').trim();
+  if (
+    (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) ||
+    (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2)
+  ) {
+    raw = raw.slice(1, -1).trim();
+  }
+  return raw;
+}
+
 export function getAdminAuthMode(): 'env' | 'claimed' | 'unclaimed' {
-  if (process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0) {
+  if (getConfiguredEnvPasscode().length > 0) {
     return 'env';
   }
   const db = getDatabase();
@@ -247,15 +258,19 @@ export function claimAdminPassword(password: string): boolean {
   return true;
 }
 
+function constantTimeEquals(aStr: string, bStr: string): boolean {
+  const a = crypto.createHash('sha256').update(aStr).digest();
+  const b = crypto.createHash('sha256').update(bStr).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
 export function verifyAdminPasscode(password: string): boolean {
   const trimmed = password.trim();
   if (!trimmed) return false;
 
-  const envPass = process.env.ADMIN_PASSCODE?.trim();
+  const envPass = getConfiguredEnvPasscode();
   if (envPass) {
-    const a = crypto.createHash('sha256').update(trimmed).digest();
-    const b = crypto.createHash('sha256').update(envPass).digest();
-    return crypto.timingSafeEqual(a, b);
+    return constantTimeEquals(trimmed, envPass) || constantTimeEquals(password, envPass);
   }
 
   const db = getDatabase();

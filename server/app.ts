@@ -5,6 +5,7 @@ import {
   initDatabase,
   getDatabase,
   getPublicDatabase,
+  getConfiguredEnvPasscode,
   getAdminAuthMode,
   claimAdminPassword,
   verifyAdminPasscode,
@@ -31,12 +32,30 @@ import {
 } from './db';
 import { generateSitemapXml } from '../src/lib/sitemap';
 
+dotenv.config({ path: '.env.local' });
 dotenv.config();
 
 // Initialize database (loads from disk or seeds from initial data)
 initDatabase();
 
 export const app = express();
+
+// Guard against serverless runtimes (e.g., Vercel) that pre-parse req.body before Express
+app.use((req, _res, next) => {
+  if (req.body !== undefined) {
+    if (typeof req.body === 'string') {
+      try {
+        req.body = JSON.parse(req.body);
+      } catch {
+        // leave as string
+      }
+    }
+    if (typeof req.body === 'object' && req.body !== null && !Buffer.isBuffer(req.body)) {
+      (req as any)._body = true;
+    }
+  }
+  next();
+});
 
 // Enable 50MB payload limits to easily handle base64 images and catalogs
 app.use(express.json({ limit: '50mb' }));
@@ -64,10 +83,11 @@ function getSessionSigningKey(): string {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim()) {
     return process.env.SESSION_SECRET.trim();
   }
-  if (process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim()) {
+  const envPass = getConfiguredEnvPasscode();
+  if (envPass) {
     return crypto
       .createHmac('sha256', 'toriq-admin-session-v1')
-      .update(process.env.ADMIN_PASSCODE.trim())
+      .update(envPass)
       .digest('hex');
   }
   const db = getDatabase();
