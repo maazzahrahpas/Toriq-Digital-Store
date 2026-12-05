@@ -1,0 +1,289 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Digital product listed in the store catalog",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "enum": ["website", "game-edukasi", "canva", "powerpoint"] },
+        "badge": { "type": "string", "maxLength": 60 },
+        "shortDescription": { "type": "string", "maxLength": 1000 },
+        "fullDescription": { "type": "string", "maxLength": 20000 },
+        "price": { "type": "number" },
+        "promoPrice": { "type": "number" },
+        "discountPercentage": { "type": "number" },
+        "rating": { "type": "number" },
+        "soldCount": { "type": "number" },
+        "thumbnail": { "type": "string", "maxLength": 450000 },
+        "gallery": { "type": "array" },
+        "benefits": { "type": "array" },
+        "features": { "type": "array" },
+        "packageContent": { "type": "array" },
+        "specifications": { "type": "object" },
+        "deliveryMethod": { "type": "string", "enum": ["zip", "pdf", "link", "canva", "web"] },
+        "downloadUrl": { "type": "string", "maxLength": 2000 },
+        "demoUrl": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "seoTitle": { "type": "string", "maxLength": 300 },
+        "seoDescription": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "slug", "category", "shortDescription", "fullDescription", "price", "rating", "soldCount", "thumbnail", "gallery", "benefits", "features", "packageContent", "specifications", "deliveryMethod", "downloadUrl", "status", "createdAt"]
+    },
+    "PortfolioProject": {
+      "title": "PortfolioProject",
+      "description": "Portfolio project displayed in the founder showcase",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "category": { "type": "string", "enum": ["Web App", "Edu Game", "Canva Design", "Presentation", "Bespoke"] },
+        "client": { "type": "string", "maxLength": 200 },
+        "year": { "type": "string", "maxLength": 20 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "impact": { "type": "string", "maxLength": 2000 },
+        "techStack": { "type": "array" },
+        "image": { "type": "string", "maxLength": 450000 },
+        "liveUrl": { "type": "string", "maxLength": 2000 },
+        "repoUrl": { "type": "string", "maxLength": 2000 },
+        "featured": { "type": "boolean" }
+      },
+      "required": ["id", "title", "category", "client", "year", "description", "impact", "techStack", "image", "featured"]
+    },
+    "FaqItem": {
+      "title": "FaqItem",
+      "description": "Frequently asked question entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "question": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "answer": { "type": "string", "minLength": 1, "maxLength": 5000 },
+        "category": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["id", "question", "answer"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Customer testimonial shown on storefront",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "role": { "type": "string", "maxLength": 150 },
+        "avatar": { "type": "string", "maxLength": 450000 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "productName": { "type": "string", "maxLength": 300 },
+        "date": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "authorName", "role", "rating", "comment", "productName", "date"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Promotional discount coupon",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "discountPercent": { "type": "number" },
+        "discountNominal": { "type": "number" },
+        "minPurchase": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "validUntil": { "type": "string", "maxLength": 64 },
+        "usageCount": { "type": "number" }
+      },
+      "required": ["code", "minPurchase", "isActive", "validUntil", "usageCount"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order record containing private buyer contact details",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "customerEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "customerWhatsapp": { "type": "string", "minLength": 5, "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 64 },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["qris", "gopay", "bca_va", "bri_va", "mandiri_va", "transfer_bank"] },
+        "paymentStatus": { "type": "string", "maxLength": 64 },
+        "qrisData": { "type": "object" },
+        "vaNumber": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "paidAt": { "type": "string", "maxLength": 64 },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "proofImageUrl": { "type": "string", "maxLength": 450000 },
+        "rejectionReason": { "type": "string", "maxLength": 1000 },
+        "adminNotes": { "type": "string", "maxLength": 2000 }
+      },
+      "required": ["id", "orderNumber", "customerName", "customerEmail", "customerWhatsapp", "items", "subtotal", "discountAmount", "totalAmount", "paymentMethod", "paymentStatus", "createdAt"]
+    },
+    "OrderStatusPublic": {
+      "title": "OrderStatusPublic",
+      "description": "Non-PII order status mirror keyed by orderNumber for buyer verification polling",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["qris", "gopay", "bca_va", "bri_va", "mandiri_va", "transfer_bank"] },
+        "paymentStatus": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "paidAt": { "type": "string", "maxLength": 64 },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "rejectionReason": { "type": "string", "maxLength": 1000 },
+        "adminNotes": { "type": "string", "maxLength": 2000 }
+      },
+      "required": ["orderNumber", "totalAmount", "paymentMethod", "paymentStatus", "createdAt"]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Public storefront configuration and payment instructions",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "tagline": { "type": "string", "maxLength": 400 },
+        "whatsappNumber": { "type": "string", "maxLength": 40 },
+        "supportEmail": { "type": "string", "maxLength": 200 },
+        "isDemoPaymentMode": { "type": "boolean" },
+        "midtransClientKey": { "type": "string", "maxLength": 200 },
+        "midtransServerKeyConfigured": { "type": "boolean" },
+        "logoUrl": { "type": "string", "maxLength": 450000 },
+        "qrisImageUrl": { "type": "string", "maxLength": 450000 },
+        "bankAccounts": { "type": "array" }
+      },
+      "required": ["storeName", "tagline", "whatsappNumber", "supportEmail", "isDemoPaymentMode"]
+    },
+    "FounderProfile": {
+      "title": "FounderProfile",
+      "description": "Founder biography and portfolio credentials",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "role": { "type": "string", "maxLength": 200 },
+        "tagline": { "type": "string", "maxLength": 500 },
+        "photo": { "type": "string", "maxLength": 450000 },
+        "bio": { "type": "string", "maxLength": 10000 },
+        "experienceYears": { "type": "number" },
+        "completedProjects": { "type": "number" },
+        "clientSatisfaction": { "type": "number" },
+        "skills": { "type": "array" },
+        "certifications": { "type": "array" },
+        "socialLinks": { "type": "object" }
+      },
+      "required": ["name", "role", "tagline", "photo", "bio", "experienceYears", "completedProjects", "clientSatisfaction", "skills", "certifications", "socialLinks"]
+    },
+    "SiteComponentConfig": {
+      "title": "SiteComponentConfig",
+      "description": "Homepage hero, trust points, and quick replies",
+      "type": "object",
+      "properties": {
+        "heroTitle": { "type": "string", "maxLength": 300 },
+        "heroHighlight": { "type": "string", "maxLength": 300 },
+        "heroSubtitle": { "type": "string", "maxLength": 1000 },
+        "announcementBadge": { "type": "string", "maxLength": 300 },
+        "primaryCtaText": { "type": "string", "maxLength": 120 },
+        "secondaryCtaText": { "type": "string", "maxLength": 120 },
+        "heroImage": { "type": "string", "maxLength": 450000 },
+        "trustPoints": { "type": "array" },
+        "quickReplies": { "type": "array" }
+      },
+      "required": ["heroTitle", "heroHighlight", "heroSubtitle", "announcementBadge", "primaryCtaText", "secondaryCtaText", "trustPoints", "quickReplies"]
+    },
+    "StoreMeta": {
+      "title": "StoreMeta",
+      "description": "Seed sentinel document preventing automatic overwrite of admin data",
+      "type": "object",
+      "properties": {
+        "seeded": { "type": "boolean" },
+        "version": { "type": "string", "maxLength": 32 },
+        "seededAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["seeded", "version", "seededAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Administrative action audit entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "action": { "type": "string", "maxLength": 120 },
+        "target": { "type": "string", "maxLength": 300 },
+        "details": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "timestamp", "action", "target", "details"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator RBAC entry",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catalog of digital products (published items visible publicly; drafts admin-only)"
+    },
+    "/portfolio/{projectId}": {
+      "schema": { "$ref": "#/entities/PortfolioProject" },
+      "description": "Public portfolio showcase projects managed by admin"
+    },
+    "/faqs/{faqId}": {
+      "schema": { "$ref": "#/entities/FaqItem" },
+      "description": "Public FAQ entries managed by admin"
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Public testimonials managed by admin"
+    },
+    "/coupons/{couponCode}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Promotional coupons (get by exact code for checkout, list/write admin-only)"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Private customer order records containing buyer PII (admin-only reads)"
+    },
+    "/order_status/{orderNumber}": {
+      "schema": { "$ref": "#/entities/OrderStatusPublic" },
+      "description": "Public non-PII order status mirror keyed by orderNumber"
+    },
+    "/store/settings": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Store settings singleton"
+    },
+    "/store/founder": {
+      "schema": { "$ref": "#/entities/FounderProfile" },
+      "description": "Founder profile singleton"
+    },
+    "/store/siteConfig": {
+      "schema": { "$ref": "#/entities/SiteComponentConfig" },
+      "description": "Homepage component config singleton"
+    },
+    "/store/meta": {
+      "schema": { "$ref": "#/entities/StoreMeta" },
+      "description": "One-time database seed sentinel"
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Admin-only audit logs"
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin UIDs"
+    }
+  }
+}

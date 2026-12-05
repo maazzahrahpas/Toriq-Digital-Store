@@ -8,6 +8,9 @@ interface GalleryUploadFieldProps {
   helperText?: string;
 }
 
+const MAX_GALLERY_ITEMS = 6;
+const MAX_GALLERY_ITEM_DATA_URI = 150000;
+
 export const GalleryUploadField: React.FC<GalleryUploadFieldProps> = ({
   label,
   images = [],
@@ -22,9 +25,16 @@ export const GalleryUploadField: React.FC<GalleryUploadFieldProps> = ({
     setError(null);
     setIsProcessing(true);
 
+    const remainingSlots = Math.max(0, MAX_GALLERY_ITEMS - images.length);
+    if (remainingSlots === 0) {
+      setError(`Maksimal ${MAX_GALLERY_ITEMS} foto galeri per produk agar sinkronisasi database live tetap cepat.`);
+      setIsProcessing(false);
+      return;
+    }
+
     const newImageUrls: string[] = [];
 
-    for (let i = 0; i < files.length; i++) {
+    for (let i = 0; i < files.length && newImageUrls.length < remainingSlots; i++) {
       const file = files[i];
       if (!file.type.startsWith('image/')) continue;
 
@@ -34,7 +44,7 @@ export const GalleryUploadField: React.FC<GalleryUploadFieldProps> = ({
           reader.onload = (e) => {
             const img = new Image();
             img.onload = () => {
-              const maxDimension = 1200;
+              const maxDimension = 800;
               let { width, height } = img;
               if (width > maxDimension || height > maxDimension) {
                 if (width > height) {
@@ -50,11 +60,19 @@ export const GalleryUploadField: React.FC<GalleryUploadFieldProps> = ({
               canvas.height = height;
               const ctx = canvas.getContext('2d');
               if (!ctx) {
-                resolve(reader.result as string);
+                reject(new Error('Gagal memproses canvas'));
                 return;
               }
               ctx.drawImage(img, 0, 0, width, height);
-              resolve(canvas.toDataURL('image/jpeg', 0.85));
+              let out = canvas.toDataURL('image/jpeg', 0.72);
+              if (out.length > MAX_GALLERY_ITEM_DATA_URI) {
+                out = canvas.toDataURL('image/jpeg', 0.54);
+              }
+              if (out.length > MAX_GALLERY_ITEM_DATA_URI) {
+                reject(new Error('Gambar terlalu besar setelah kompresi'));
+                return;
+              }
+              resolve(out);
             };
             img.onerror = () => reject(new Error('Gagal memuat gambar'));
             img.src = e.target?.result as string;
@@ -64,9 +82,13 @@ export const GalleryUploadField: React.FC<GalleryUploadFieldProps> = ({
         });
 
         newImageUrls.push(compressed);
-      } catch (err: any) {
-        setError('Sebagian gambar gagal diproses.');
+      } catch {
+        setError('Sebagian gambar terlalu besar atau gagal diproses.');
       }
+    }
+
+    if (files.length > remainingSlots) {
+      setError(`Hanya ${remainingSlots} foto ditambahkan (batas maksimal ${MAX_GALLERY_ITEMS} foto per produk).`);
     }
 
     if (newImageUrls.length > 0) {

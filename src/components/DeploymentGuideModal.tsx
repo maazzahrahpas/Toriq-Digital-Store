@@ -43,10 +43,10 @@ export const DeploymentGuideModal: React.FC = () => {
           <div className="p-4 bg-emerald-50/80 border border-emerald-200 rounded-2xl space-y-1.5">
             <div className="font-bold text-emerald-950 flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span>Arsitektur Siap Produksi 100% Free Tier</span>
+              <span>Arsitektur Siap Produksi Real-Time 100% Free Tier</span>
             </div>
             <p className="text-xs text-emerald-800 leading-relaxed">
-              Website <strong>Toriq Digital Store</strong> dirancang menggunakan stack modern (Vite, React, TypeScript, Tailwind CSS) yang dapat di-hosting secara gratis tanpa biaya bulanan di Vercel atau Cloudflare Pages, dengan database gratis di Supabase.
+              Website <strong>Toriq Digital Store</strong> dirancang menggunakan stack modern (Vite, React, TypeScript, Tailwind CSS) yang di-hosting di Vercel dengan sinkronisasi database real-time menggunakan <strong>Firebase Live (Cloud Firestore &amp; Google Auth)</strong>.
             </p>
           </div>
 
@@ -85,25 +85,24 @@ export const DeploymentGuideModal: React.FC = () => {
                 <li>Buka <a href="https://vercel.com" target="_blank" rel="noreferrer" className="text-emerald-700 underline font-semibold">vercel.com</a> dan masuk menggunakan akun GitHub Anda.</li>
                 <li>Klik tombol <strong>&ldquo;Add New...&rdquo; &rarr; &ldquo;Project&rdquo;</strong>.</li>
                 <li>Pilih repository <strong>toriq-digital-store</strong> yang baru saja Anda buat.</li>
-                <li>Framework Preset otomatis terdeteksi sebagai <strong>Vite</strong>.</li>
+                <li>Framework Preset otomatis terdeteksi sebagai <strong>Vite</strong> dengan Output Directory <code>dist</code>.</li>
               </ol>
             </div>
 
             {/* STEP 3 */}
             <div className="space-y-2 border-l-2 border-emerald-500 pl-4">
               <h3 className="text-sm font-bold text-neutral-900">
-                Langkah 3: Konfigurasi Environment Variables di Vercel
+                Langkah 3: Daftarkan Domain Vercel di Firebase Authentication
               </h3>
               <p className="text-xs text-neutral-600">
-                Pada bagian <strong>Environment Variables</strong> di dashboard Vercel, tambahkan nilai:
+                Agar login Google Admin melalui rute tersembunyi <code>/admin</code> berfungsi di domain <code>vercel.app</code>, buka <strong>Firebase Console &rarr; Authentication &rarr; Settings &rarr; Authorized domains</strong> lalu tambahkan domain Vercel Anda (misal <code>nama-toko.vercel.app</code>).
               </p>
               <div className="bg-neutral-50 p-3 rounded-xl border border-neutral-200 font-mono text-xs space-y-1">
                 <div>VITE_WHATSAPP_NUMBER=6281234567890</div>
-                <div>ADMIN_PASSCODE=kata_sandi_rahasia_anda</div>
-                <div>PAYMENT_ENVIRONMENT=sandbox</div>
+                <div>SITE_URL=https://domain-vercel-anda.vercel.app</div>
               </div>
               <p className="text-[11px] text-neutral-500">
-                Secret key server dan <code>ADMIN_PASSCODE</code> tidak boleh berawalan <code>VITE_</code> demi keamanan toko. Halaman pengelola tersembunyi dapat diakses melalui URL <code>/admin</code>.
+                Database Cloud Firestore menyimpan seluruh perubahan katalog, profil founder, portofolio, kupon, dan transaksi secara permanen &amp; real-time.
               </p>
             </div>
 

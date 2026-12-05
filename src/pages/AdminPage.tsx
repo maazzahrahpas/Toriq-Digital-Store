@@ -29,8 +29,6 @@ import {
   Search, 
   Server,
   Terminal,
-  Eye,
-  EyeOff,
   X,
   XCircle
 } from 'lucide-react';
@@ -62,8 +60,12 @@ const FOUNDER_PHOTO_PRESETS = [
 export const AdminPage: React.FC = () => {
   const {
     setCurrentView,
-    adminToken,
-    setAdminToken,
+    authReady,
+    firebaseUser,
+    isAdminVerified,
+    isAuthLoading,
+    signInAdmin,
+    signOutAdmin,
     products,
     orders,
     coupons,
@@ -111,41 +113,10 @@ export const AdminPage: React.FC = () => {
   });
   const [previewProofUrl, setPreviewProofUrl] = useState<string | null>(null);
 
-  // Authentication State (In-memory Bearer token, never persisted in localStorage/sessionStorage)
-  const isAuthenticated = Boolean(adminToken);
-  const [authMode, setAuthMode] = useState<'checking' | 'env' | 'claimed' | 'unclaimed'>('checking');
-  const [passcode, setPasscode] = useState('');
-  const [confirmPasscode, setConfirmPasscode] = useState('');
-  const [showPasscode, setShowPasscode] = useState(false);
-  const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
+  // Firebase Auth Gate State
+  const isAuthenticated = authReady && isAdminVerified;
   const [authError, setAuthError] = useState('');
-
-  const fetchAuthStatus = React.useCallback(async () => {
-    try {
-      const res = await fetch('/api/admin/auth/status');
-      const rawText = await res.text();
-      const json = rawText ? JSON.parse(rawText) : {};
-      if (json?.mode === 'env' || json?.mode === 'claimed' || json?.mode === 'unclaimed') {
-        setAuthMode(json.mode);
-      } else {
-        setAuthMode('env');
-      }
-    } catch {
-      setAuthMode('env');
-    }
-  }, []);
-
-  React.useEffect(() => {
-    if (isAuthenticated) return;
-    fetchAuthStatus();
-    const handleFocus = () => {
-      fetchAuthStatus();
-    };
-    window.addEventListener('focus', handleFocus);
-    return () => {
-      window.removeEventListener('focus', handleFocus);
-    };
-  }, [isAuthenticated, fetchAuthStatus]);
+  const [isSavingRecord, setIsSavingRecord] = useState(false);
 
   // Active Console Section
   const [activeSection, setActiveSection] = useState<
@@ -253,114 +224,18 @@ export const AdminPage: React.FC = () => {
   const [isCouponModalOpen, setIsCouponModalOpen] = useState(false);
   const [couponForm, setCouponForm] = useState({ code: '', discountPercent: 15, minPurchase: 50000, validUntil: '2026-12-31' });
 
-  // Handle Sign In (verified strictly on server)
-  const submitLoginRequest = async (passwordToVerify: string) => {
-    const res = await fetch('/api/admin/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: passwordToVerify })
-    });
-    const rawText = await res.text();
-    let json: { success?: boolean; token?: string; error?: string } = {};
-    try {
-      json = rawText ? JSON.parse(rawText) : {};
-    } catch {
-      json = {};
-    }
-
-    if (res.ok && json.success && json.token) {
-      setAdminToken(json.token);
-      setPasscode('');
-      setConfirmPasscode('');
-      setAuthError('');
-      addToast('Selamat datang di Panel Manajemen Toriq Digital Store', 'success');
-      return;
-    }
-
-    if (res.status === 400 && json.error?.includes('belum diatur')) {
-      setAuthMode('unclaimed');
-    }
-    const plainHint =
-      !json.error && rawText && !rawText.trim().startsWith('<')
-        ? ` (${rawText.trim().slice(0, 120)})`
-        : '';
-    setAuthError(
-      json.error ||
-        (res.status >= 500
-          ? `Server autentikasi bermasalah (HTTP ${res.status})${plainHint}.`
-          : 'Kata sandi salah. Silakan periksa kembali kata sandi Anda.')
-    );
-  };
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!passcode.trim()) {
-      setAuthError('Masukkan kata sandi terlebih dahulu.');
-      return;
-    }
-    setIsAuthSubmitting(true);
+  // Handle Firebase Google Sign-In
+  const handleGoogleSignIn = async () => {
     setAuthError('');
-    try {
-      await submitLoginRequest(passcode);
-    } catch {
-      setAuthError('Gagal menghubungi server autentikasi. Coba beberapa saat lagi.');
-    } finally {
-      setIsAuthSubmitting(false);
+    const result = await signInAdmin();
+    if (!result.success && result.error) {
+      setAuthError(result.error);
     }
   };
 
-  // Handle First-Run Admin Password Setup (only when server passcode is not yet configured)
-  const handleInitialSetup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (passcode.trim().length < 6) {
-      setAuthError('Kata sandi minimal 6 karakter.');
-      return;
-    }
-    if (passcode !== confirmPasscode) {
-      setAuthError('Konfirmasi kata sandi tidak cocok.');
-      return;
-    }
-    setIsAuthSubmitting(true);
+  const handleLogout = async () => {
     setAuthError('');
-    try {
-      const res = await fetch('/api/admin/auth/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: passcode })
-      });
-      const rawText = await res.text();
-      let json: { success?: boolean; token?: string; error?: string } = {};
-      try {
-        json = rawText ? JSON.parse(rawText) : {};
-      } catch {
-        json = {};
-      }
-
-      if (res.ok && json.success && json.token) {
-        setAdminToken(json.token);
-        setPasscode('');
-        setConfirmPasscode('');
-        setAuthError('');
-        addToast('Kata sandi admin berhasil dibuat & sesi aktif!', 'success');
-      } else if (res.status === 409) {
-        // ADMIN_PASSCODE was configured while this tab was open — switch to login and verify
-        await fetchAuthStatus();
-        await submitLoginRequest(passcode);
-      } else {
-        setAuthError(json.error || 'Gagal menyimpan kata sandi administrator.');
-      }
-    } catch {
-      setAuthError('Gagal menghubungi server autentikasi. Coba beberapa saat lagi.');
-    } finally {
-      setIsAuthSubmitting(false);
-    }
-  };
-
-  const handleLogout = () => {
-    setAdminToken(null);
-    setPasscode('');
-    setConfirmPasscode('');
-    addToast('Sesi admin telah ditutup', 'info');
+    await signOutAdmin();
   };
 
   // Stats Calculations
@@ -422,7 +297,7 @@ export const AdminPage: React.FC = () => {
     setIsProductModalOpen(true);
   };
 
-  const handleSaveProduct = (e: React.FormEvent) => {
+  const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!productForm.title.trim()) {
       addToast('Judul produk wajib diisi', 'error');
@@ -439,55 +314,62 @@ export const AdminPage: React.FC = () => {
       ? productForm.gallery
       : [productForm.thumbnail];
 
-    if (editingProductId) {
-      updateProduct(editingProductId, {
-        title: productForm.title,
-        slug: slugify(productForm.title),
-        category: productForm.category,
-        badge: productForm.badge,
-        shortDescription: productForm.shortDescription,
-        fullDescription: productForm.fullDescription,
-        price: Number(productForm.price),
-        promoPrice: Number(productForm.promoPrice),
-        discountPercentage,
-        thumbnail: productForm.thumbnail,
-        gallery: finalGallery,
-        deliveryMethod: productForm.deliveryMethod,
-        downloadUrl: productForm.downloadUrl,
-        demoUrl: productForm.demoUrl,
-        features,
-        benefits,
-        status: productForm.status
-      });
-    } else {
-      addProduct({
-        title: productForm.title,
-        slug: slugify(productForm.title),
-        category: productForm.category,
-        badge: productForm.badge,
-        shortDescription: productForm.shortDescription,
-        fullDescription: productForm.fullDescription,
-        price: Number(productForm.price),
-        promoPrice: Number(productForm.promoPrice),
-        discountPercentage,
-        rating: 5.0,
-        soldCount: 0,
-        thumbnail: productForm.thumbnail,
-        gallery: finalGallery,
-        deliveryMethod: productForm.deliveryMethod,
-        downloadUrl: productForm.downloadUrl,
-        demoUrl: productForm.demoUrl,
-        features,
-        benefits,
-        packageContent: ['Berkas Master File Digital', 'Panduan Instalasi & Kustomisasi PDF', 'Lisensi Lifetime'],
-        specifications: {
-          'Format File': productForm.deliveryMethod.toUpperCase(),
-          'Lisensi': 'Commercial / Educational Single-Org License'
-        },
-        status: productForm.status
-      });
+    setIsSavingRecord(true);
+    try {
+      if (editingProductId) {
+        await updateProduct(editingProductId, {
+          title: productForm.title,
+          slug: slugify(productForm.title),
+          category: productForm.category,
+          badge: productForm.badge,
+          shortDescription: productForm.shortDescription,
+          fullDescription: productForm.fullDescription,
+          price: Number(productForm.price),
+          promoPrice: Number(productForm.promoPrice),
+          discountPercentage,
+          thumbnail: productForm.thumbnail,
+          gallery: finalGallery,
+          deliveryMethod: productForm.deliveryMethod,
+          downloadUrl: productForm.downloadUrl,
+          demoUrl: productForm.demoUrl,
+          features,
+          benefits,
+          status: productForm.status
+        });
+      } else {
+        await addProduct({
+          title: productForm.title,
+          slug: slugify(productForm.title),
+          category: productForm.category,
+          badge: productForm.badge,
+          shortDescription: productForm.shortDescription,
+          fullDescription: productForm.fullDescription,
+          price: Number(productForm.price),
+          promoPrice: Number(productForm.promoPrice),
+          discountPercentage,
+          rating: 5.0,
+          soldCount: 0,
+          thumbnail: productForm.thumbnail,
+          gallery: finalGallery,
+          deliveryMethod: productForm.deliveryMethod,
+          downloadUrl: productForm.downloadUrl,
+          demoUrl: productForm.demoUrl,
+          features,
+          benefits,
+          packageContent: ['Berkas Master File Digital', 'Panduan Instalasi & Kustomisasi PDF', 'Lisensi Lifetime'],
+          specifications: {
+            'Format File': productForm.deliveryMethod.toUpperCase(),
+            'Lisensi': 'Commercial / Educational Single-Org License'
+          },
+          status: productForm.status
+        });
+      }
+      setIsProductModalOpen(false);
+    } catch {
+      // Toast already surfaced by StoreContext
+    } finally {
+      setIsSavingRecord(false);
     }
-    setIsProductModalOpen(false);
   };
 
   // Portfolio actions
@@ -525,50 +407,63 @@ export const AdminPage: React.FC = () => {
     setIsPortfolioModalOpen(true);
   };
 
-  const handleSavePortfolio = (e: React.FormEvent) => {
+  const handleSavePortfolio = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!portfolioForm.title.trim()) return;
 
     const techStack = portfolioForm.techStackText.split(',').map((s) => s.trim()).filter(Boolean);
-
-    if (editingPortfolioId) {
-      updatePortfolioProject(editingPortfolioId, {
-        title: portfolioForm.title,
-        category: portfolioForm.category,
-        client: portfolioForm.client,
-        year: portfolioForm.year,
-        description: portfolioForm.description,
-        impact: portfolioForm.impact,
-        techStack,
-        image: portfolioForm.image,
-        liveUrl: portfolioForm.liveUrl,
-        featured: portfolioForm.featured
-      });
-    } else {
-      addPortfolioProject({
-        title: portfolioForm.title,
-        category: portfolioForm.category,
-        client: portfolioForm.client,
-        year: portfolioForm.year,
-        description: portfolioForm.description,
-        impact: portfolioForm.impact,
-        techStack,
-        image: portfolioForm.image,
-        liveUrl: portfolioForm.liveUrl,
-        featured: portfolioForm.featured
-      });
+    setIsSavingRecord(true);
+    try {
+      if (editingPortfolioId) {
+        await updatePortfolioProject(editingPortfolioId, {
+          title: portfolioForm.title,
+          category: portfolioForm.category,
+          client: portfolioForm.client,
+          year: portfolioForm.year,
+          description: portfolioForm.description,
+          impact: portfolioForm.impact,
+          techStack,
+          image: portfolioForm.image,
+          liveUrl: portfolioForm.liveUrl,
+          featured: portfolioForm.featured
+        });
+      } else {
+        await addPortfolioProject({
+          title: portfolioForm.title,
+          category: portfolioForm.category,
+          client: portfolioForm.client,
+          year: portfolioForm.year,
+          description: portfolioForm.description,
+          impact: portfolioForm.impact,
+          techStack,
+          image: portfolioForm.image,
+          liveUrl: portfolioForm.liveUrl,
+          featured: portfolioForm.featured
+        });
+      }
+      setIsPortfolioModalOpen(false);
+    } catch {
+      // Toast already surfaced by StoreContext
+    } finally {
+      setIsSavingRecord(false);
     }
-    setIsPortfolioModalOpen(false);
   };
 
   // Save Site Components
-  const handleSaveSiteComponents = (e: React.FormEvent) => {
+  const handleSaveSiteComponents = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateSiteConfig(componentForm);
+    setIsSavingRecord(true);
+    try {
+      await updateSiteConfig(componentForm);
+    } catch {
+      // Toast already surfaced by StoreContext
+    } finally {
+      setIsSavingRecord(false);
+    }
   };
 
   // Save Founder Profile
-  const handleSaveFounder = (e: React.FormEvent) => {
+  const handleSaveFounder = async (e: React.FormEvent) => {
     e.preventDefault();
     const skills = founderForm.skillsText
       ? founderForm.skillsText.split('\n').map((s) => s.trim()).filter(Boolean)
@@ -577,25 +472,32 @@ export const AdminPage: React.FC = () => {
       ? founderForm.certificationsText.split('\n').map((s) => s.trim()).filter(Boolean)
       : (founder?.certifications || []);
 
-    updateFounderProfile({
-      name: founderForm.name,
-      role: founderForm.role,
-      tagline: founderForm.tagline,
-      photo: founderForm.photo,
-      bio: founderForm.bio,
-      experienceYears: Number(founderForm.experienceYears),
-      completedProjects: Number(founderForm.completedProjects),
-      clientSatisfaction: Number(founderForm.clientSatisfaction),
-      skills,
-      certifications,
-      socialLinks: {
-        linkedin: founderForm.socialLinkedin,
-        github: founderForm.socialGithub,
-        instagram: founderForm.socialInstagram,
-        whatsapp: founderForm.socialWhatsapp,
-        email: founderForm.socialEmail
-      }
-    });
+    setIsSavingRecord(true);
+    try {
+      await updateFounderProfile({
+        name: founderForm.name,
+        role: founderForm.role,
+        tagline: founderForm.tagline,
+        photo: founderForm.photo,
+        bio: founderForm.bio,
+        experienceYears: Number(founderForm.experienceYears),
+        completedProjects: Number(founderForm.completedProjects),
+        clientSatisfaction: Number(founderForm.clientSatisfaction),
+        skills,
+        certifications,
+        socialLinks: {
+          linkedin: founderForm.socialLinkedin,
+          github: founderForm.socialGithub,
+          instagram: founderForm.socialInstagram,
+          whatsapp: founderForm.socialWhatsapp,
+          email: founderForm.socialEmail
+        }
+      });
+    } catch {
+      // Toast already surfaced by StoreContext
+    } finally {
+      setIsSavingRecord(false);
+    }
   };
 
   // Export DB as downloadable JSON
@@ -622,9 +524,11 @@ export const AdminPage: React.FC = () => {
   };
 
   // ==========================================
-  // VIEW: AUTHENTICATION SCREEN (FULL PAGE)
+  // VIEW: AUTHENTICATION SCREEN (FIREBASE GOOGLE SIGN-IN)
   // ==========================================
   if (!isAuthenticated) {
+    const isUnauthorizedSignedIn = authReady && Boolean(firebaseUser) && !isAdminVerified;
+
     return (
       <div className="min-h-screen bg-neutral-950 text-white flex flex-col justify-between p-6 selection:bg-emerald-600 selection:text-white">
         
@@ -639,14 +543,14 @@ export const AdminPage: React.FC = () => {
                 TORIQ_ENTERPRISE_CONSOLE
               </span>
               <span className="text-[10px] text-neutral-500 block font-mono">
-                SECURE ACCESS GATEWAY · v2.4
+                FIREBASE LIVE GATEWAY · v3.0
               </span>
             </div>
           </div>
 
           <button
             onClick={() => setCurrentView('store')}
-            className="flex items-center gap-2 px-3.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white rounded-xl text-xs font-semibold border border-neutral-800 transition-colors"
+            className="flex items-center gap-2 px-3.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white rounded-xl text-xs font-semibold border border-neutral-800 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Kembali ke Website Toko</span>
@@ -660,110 +564,46 @@ export const AdminPage: React.FC = () => {
               <Lock className="w-6 h-6" />
             </div>
             <h1 className="text-xl font-black tracking-tight text-white">
-              {authMode === 'unclaimed'
-                ? 'Atur Kata Sandi Administrator'
+              {isUnauthorizedSignedIn
+                ? 'Akses Akun Dibatasi'
                 : 'Autentikasi Pengelola Sistem'}
             </h1>
             <p className="text-xs text-neutral-400 leading-relaxed">
-              {authMode === 'unclaimed'
-                ? 'Buat kata sandi administrator pertama untuk mengamankan panel pengelolaan toko.'
-                : 'Masuk untuk mengelola basis data, katalog produk, transaksi, dan pengaturan toko.'}
+              {isUnauthorizedSignedIn
+                ? 'Akun Google ini tidak terdaftar sebagai pengelola toko. Silakan keluar dan gunakan akun administrator yang sah.'
+                : 'Masuk dengan akun Google Administrator untuk mengelola produk, profil, portofolio, kupon, dan transaksi secara live di Firebase.'}
             </p>
           </div>
 
-          {authMode === 'checking' ? (
+          {!authReady ? (
             <div className="py-8 text-center text-xs font-mono text-neutral-400">
-              Memeriksa status keamanan gateway...
+              Memeriksa sesi autentikasi Firebase...
             </div>
-          ) : authMode === 'unclaimed' ? (
-            <form onSubmit={handleInitialSetup} className="space-y-4">
-              <div>
-                <label className="block text-xs font-mono font-semibold text-neutral-400 mb-1.5 uppercase">
-                  Kata Sandi Administrator Baru
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPasscode ? 'text' : 'password'}
-                    placeholder="Minimal 6 karakter..."
-                    value={passcode}
-                    onChange={(e) => {
-                      setPasscode(e.target.value);
-                      setAuthError('');
-                    }}
-                    className="w-full pl-4 pr-11 py-3 bg-neutral-950 border border-neutral-800 focus:border-emerald-500 rounded-xl text-sm font-mono text-white placeholder-neutral-600 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPasscode((prev) => !prev)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-300 cursor-pointer"
-                    aria-label={showPasscode ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
-                  >
-                    {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+          ) : isUnauthorizedSignedIn ? (
+            <div className="space-y-4">
+              <div className="p-4 bg-amber-950/40 border border-amber-800/70 rounded-2xl text-xs text-amber-200 space-y-1.5">
+                <div className="font-bold text-amber-300 flex items-center gap-1.5">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>Akun Terdeteksi:</span>
                 </div>
+                <div className="font-mono text-white break-all">{firebaseUser?.email}</div>
+                <p className="text-[11px] text-amber-200/80 pt-1">
+                  Hanya akun admin terverifikasi yang dapat mengubah database Cloud Firestore toko ini.
+                </p>
               </div>
-
-              <div>
-                <label className="block text-xs font-mono font-semibold text-neutral-400 mb-1.5 uppercase">
-                  Konfirmasi Kata Sandi
-                </label>
-                <input
-                  type={showPasscode ? 'text' : 'password'}
-                  placeholder="Ulangi kata sandi..."
-                  value={confirmPasscode}
-                  onChange={(e) => {
-                    setConfirmPasscode(e.target.value);
-                    setAuthError('');
-                  }}
-                  className="w-full px-4 py-3 bg-neutral-950 border border-neutral-800 focus:border-emerald-500 rounded-xl text-sm font-mono text-white placeholder-neutral-600 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                />
-              </div>
-
-              {authError && (
-                <div className="p-3 bg-rose-950/50 border border-rose-800/80 rounded-xl text-xs text-rose-300 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                  <span>{authError}</span>
-                </div>
-              )}
 
               <button
-                type="submit"
-                disabled={isAuthSubmitting}
-                className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg shadow-emerald-950 cursor-pointer"
+                type="button"
+                onClick={handleLogout}
+                disabled={isAuthLoading}
+                className="w-full py-3.5 bg-neutral-800 hover:bg-neutral-700 disabled:opacity-60 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2"
               >
-                {isAuthSubmitting ? 'Menyimpan...' : 'Simpan & Masuk ke Console'}
+                <LogOut className="w-4 h-4" />
+                <span>{isAuthLoading ? 'Memproses...' : 'Keluar & Ganti Akun Google'}</span>
               </button>
-            </form>
+            </div>
           ) : (
-            <form onSubmit={handleLogin} className="space-y-4">
-              <div>
-                <label className="block text-xs font-mono font-semibold text-neutral-400 mb-1.5 uppercase">
-                  Kata Sandi Akses Administrator
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPasscode ? 'text' : 'password'}
-                    placeholder="Masukkan kata sandi..."
-                    value={passcode}
-                    onChange={(e) => {
-                      setPasscode(e.target.value);
-                      setAuthError('');
-                    }}
-                    className="w-full pl-4 pr-11 py-3 bg-neutral-950 border border-neutral-800 focus:border-emerald-500 rounded-xl text-sm font-mono text-white placeholder-neutral-600 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPasscode((prev) => !prev)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-300 cursor-pointer"
-                    aria-label={showPasscode ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
-                  >
-                    {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
+            <div className="space-y-4">
               {authError && (
                 <div className="p-3 bg-rose-950/50 border border-rose-800/80 rounded-xl text-xs text-rose-300 flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
@@ -772,19 +612,25 @@ export const AdminPage: React.FC = () => {
               )}
 
               <button
-                type="submit"
-                disabled={isAuthSubmitting}
-                className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg shadow-emerald-950 cursor-pointer"
+                type="button"
+                onClick={handleGoogleSignIn}
+                disabled={isAuthLoading}
+                className="w-full py-3.5 px-4 bg-white hover:bg-neutral-100 disabled:opacity-60 text-neutral-900 font-bold text-xs sm:text-sm rounded-xl transition-all shadow-lg flex items-center justify-center gap-2.5 cursor-pointer"
               >
-                {isAuthSubmitting ? 'Memverifikasi...' : 'Masuk ke Console Pengelola'}
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                <span>{isAuthLoading ? 'Menghubungkan Google...' : 'Masuk dengan Google (Admin)'}</span>
               </button>
-            </form>
+
+              <p className="text-[11px] text-neutral-500 text-center leading-relaxed">
+                Sesi login tersimpan aman via Firebase Authentication sehingga tidak akan reset saat deploy ulang atau pindah browser.
+              </p>
+            </div>
           )}
         </div>
 
         {/* Bottom Status */}
         <div className="text-center text-xs text-neutral-600 font-mono">
-          Toriq Digital Store Management Infrastructure · 256-bit Encrypted Session
+          Toriq Digital Store Management Infrastructure · Firebase Live Auth &amp; Firestore
         </div>
       </div>
     );
@@ -810,11 +656,11 @@ export const AdminPage: React.FC = () => {
                 TORIQ ADMIN CONSOLE
               </span>
               <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-mono px-2 py-0.2 rounded-md font-semibold">
-                DATABASE LIVE
+                FIREBASE LIVE
               </span>
             </div>
             <span className="text-[10px] text-neutral-400 hidden sm:block">
-              Sistem Manajemen Komponen & Basis Data Terpadu
+              Sinkronisasi Real-Time Aktif · {firebaseUser?.email}
             </span>
           </div>
         </div>
@@ -1229,20 +1075,20 @@ export const AdminPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Permanent Backend Storage Active Status Banner */}
+              {/* Permanent Firebase Live Storage Active Status Banner */}
               <div className="p-4 bg-emerald-950/30 border border-emerald-800/60 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2.5">
                   <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></div>
                   <div>
-                    <span className="font-bold text-emerald-300">Penyimpanan Database Backend Permanen Aktif</span>
+                    <span className="font-bold text-emerald-300">Firebase Cloud Firestore Live Sync Aktif</span>
                     <p className="text-[11px] text-neutral-400 mt-0.5">
-                      Semua perubahan produk, portofolio, kupon, dan pengaturan disimpan ke backend server (/data/store_database.json). Data tidak akan kembali ke demo saat website di-refresh atau dibuka lewat tautan baru.
+                      Semua perubahan katalog produk, portofolio, profil founder, kupon, dan pengaturan disimpan permanen ke Firebase Cloud Firestore dan langsung tampil di website utama pengunjung secara real-time.
                     </p>
                   </div>
                 </div>
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-neutral-900 border border-neutral-800 rounded-lg font-mono text-[10px] text-emerald-400 shrink-0">
                   <Server className="w-3 h-3 text-emerald-400" />
-                  <span>Permanent Mode: Active</span>
+                  <span>Firestore Live: Connected</span>
                 </div>
               </div>
 
@@ -1376,16 +1222,17 @@ export const AdminPage: React.FC = () => {
                                   onChange={(e) => updateOrderStatus(o.id, e.target.value as PaymentStatus)}
                                   className="bg-neutral-950 border border-neutral-700 rounded px-2 py-1 text-[11px] font-bold text-white"
                                 >
-                                  <option value="pending">PENDING</option>
-                                  <option value="paid">PAID</option>
-                                  <option value="failed">FAILED</option>
-                                  <option value="cancelled">CANCELLED</option>
+                                  <option value="Menunggu Pembayaran">Menunggu Pembayaran</option>
+                                  <option value="Menunggu Konfirmasi Admin">Menunggu Konfirmasi Admin</option>
+                                  <option value="Pembayaran Terverifikasi">Pembayaran Terverifikasi</option>
+                                  <option value="Selesai">Selesai</option>
+                                  <option value="Ditolak">Ditolak</option>
                                 </select>
                               </td>
                               <td className="p-3 text-right">
                                 <button
-                                  onClick={() => alert(`Detail Pesanan: ${o.orderNumber}\nProduk: ${o.items.map(i => i.productTitle).join(', ')}\nCatatan: ${o.notes || 'Tidak ada'}`)}
-                                  className="text-neutral-300 hover:text-white px-2 py-1 bg-neutral-800 rounded"
+                                  onClick={() => openPaymentConfirmation(o)}
+                                  className="text-neutral-300 hover:text-white px-2 py-1 bg-neutral-800 rounded cursor-pointer"
                                 >
                                   Detail
                                 </button>
@@ -2572,9 +2419,16 @@ export const AdminPage: React.FC = () => {
               </div>
 
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  updateSettings(settingsForm);
+                  setIsSavingRecord(true);
+                  try {
+                    await updateSettings(settingsForm);
+                  } catch {
+                    // Toast already surfaced by StoreContext
+                  } finally {
+                    setIsSavingRecord(false);
+                  }
                 }}
                 className="p-6 sm:p-8 bg-neutral-900 border border-neutral-800 rounded-3xl space-y-4 text-xs"
               >
@@ -2963,9 +2817,10 @@ export const AdminPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl"
+                    disabled={isSavingRecord}
+                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold rounded-xl cursor-pointer"
                   >
-                    Simpan Produk
+                    {isSavingRecord ? 'Menyimpan...' : 'Simpan Produk'}
                   </button>
                 </div>
               </div>
@@ -3092,9 +2947,10 @@ export const AdminPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-emerald-600 font-bold rounded-xl"
+                  disabled={isSavingRecord}
+                  className="px-5 py-2 bg-emerald-600 disabled:opacity-60 font-bold rounded-xl cursor-pointer"
                 >
-                  Simpan Proyek
+                  {isSavingRecord ? 'Menyimpan...' : 'Simpan Proyek'}
                 </button>
               </div>
             </form>
@@ -3110,18 +2966,25 @@ export const AdminPage: React.FC = () => {
           <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-sm w-full p-6 space-y-4 text-white">
             <h3 className="text-sm font-bold">Buat Kupon Diskon Baru</h3>
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                addCoupon({
-                  code: couponForm.code.toUpperCase().trim(),
-                  discountPercent: Number(couponForm.discountPercent),
-                  minPurchase: Number(couponForm.minPurchase),
-                  isActive: true,
-                  validUntil: couponForm.validUntil,
-                  usageCount: 0
-                });
-                setIsCouponModalOpen(false);
-                setCouponForm({ code: '', discountPercent: 15, minPurchase: 50000, validUntil: '2026-12-31' });
+                setIsSavingRecord(true);
+                try {
+                  await addCoupon({
+                    code: couponForm.code.toUpperCase().trim(),
+                    discountPercent: Number(couponForm.discountPercent),
+                    minPurchase: Number(couponForm.minPurchase),
+                    isActive: true,
+                    validUntil: couponForm.validUntil,
+                    usageCount: 0
+                  });
+                  setIsCouponModalOpen(false);
+                  setCouponForm({ code: '', discountPercent: 15, minPurchase: 50000, validUntil: '2026-12-31' });
+                } catch {
+                  // Toast already surfaced by StoreContext
+                } finally {
+                  setIsSavingRecord(false);
+                }
               }}
               className="space-y-3 text-xs"
             >
@@ -3187,11 +3050,18 @@ export const AdminPage: React.FC = () => {
           <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-md w-full p-6 space-y-4 text-white">
             <h3 className="text-sm font-bold">Tambah Pertanyaan FAQ Baru</h3>
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                addFaq(faqForm);
-                setIsFaqModalOpen(false);
-                setFaqForm({ question: '', answer: '' });
+                setIsSavingRecord(true);
+                try {
+                  await addFaq(faqForm);
+                  setIsFaqModalOpen(false);
+                  setFaqForm({ question: '', answer: '' });
+                } catch {
+                  // Toast already surfaced by StoreContext
+                } finally {
+                  setIsSavingRecord(false);
+                }
               }}
               className="space-y-3 text-xs"
             >

@@ -1,31 +1,81 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { 
-  Product, 
-  CartItem, 
-  Order, 
-  Coupon, 
-  Review, 
-  StoreSettings, 
-  PaymentStatus,
-  PaymentMethod,
-  FounderProfile,
-  PortfolioProject,
-  SiteComponentConfig,
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  where
+} from 'firebase/firestore';
+import {
+  AuditLog,
+  CartItem,
+  Coupon,
   FaqItem,
-  AuditLog
+  FounderProfile,
+  Order,
+  PaymentMethod,
+  PaymentStatus,
+  PortfolioProject,
+  Product,
+  Review,
+  SiteComponentConfig,
+  StoreSettings
 } from '../types';
-import { 
-  INITIAL_PRODUCTS, 
-  INITIAL_COUPONS, 
-  INITIAL_REVIEWS, 
+import {
   DEFAULT_STORE_SETTINGS,
   FOUNDER_PROFILE,
-  INITIAL_PORTFOLIO,
-  INITIAL_SITE_CONFIG,
+  INITIAL_AUDIT_LOGS,
+  INITIAL_COUPONS,
   INITIAL_FAQS,
-  INITIAL_AUDIT_LOGS
+  INITIAL_PORTFOLIO,
+  INITIAL_PRODUCTS,
+  INITIAL_REVIEWS,
+  INITIAL_SITE_CONFIG
 } from '../data/initialData';
 import { generateOrderNumber } from '../lib/utils';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  signInAdminWithGoogle,
+  signOutFirebase
+} from '../lib/firebase';
+import {
+  checkIsUserAdmin,
+  createOrderLive,
+  deleteCouponLive,
+  deleteFaqLive,
+  deletePortfolioLive,
+  deleteProductLive,
+  fetchOrderStatusLive,
+  importFirestoreDatabase,
+  logAuditLive,
+  lookupCouponLive,
+  normalizeAssetPath,
+  resetFirestoreToDefaults,
+  saveFounderLive,
+  saveSettingsLive,
+  saveSiteConfigLive,
+  seedFirestoreDefaultsIfUnseeded,
+  submitPaymentProofLive,
+  updateOrderStatusLive,
+  updateProductLive,
+  upsertCouponLive,
+  upsertFaqLive,
+  upsertPortfolioLive,
+  upsertProductLive
+} from '../lib/firestoreStore';
 
 interface ToastItem {
   id: string;
@@ -33,12 +83,24 @@ interface ToastItem {
   type: 'success' | 'info' | 'error';
 }
 
+export interface AdminSignInResult {
+  success: boolean;
+  unauthorizedEmail?: string;
+  error?: string;
+}
+
 interface StoreContextType {
   // Page Routing (Dedicated view: store vs hidden full-page admin vs payment confirmation)
   currentView: 'store' | 'admin' | 'confirmation';
   setCurrentView: (view: 'store' | 'admin' | 'confirmation') => void;
-  adminToken: string | null;
-  setAdminToken: (token: string | null) => void;
+
+  // Firebase Auth State for Admin
+  authReady: boolean;
+  firebaseUser: User | null;
+  isAdminVerified: boolean;
+  isAuthLoading: boolean;
+  signInAdmin: () => Promise<AdminSignInResult>;
+  signOutAdmin: () => Promise<void>;
 
   // Loading & Sync status
   isInitialLoading: boolean;
@@ -58,7 +120,7 @@ interface StoreContextType {
   auditLogs: AuditLog[];
   appliedCoupon: Coupon | null;
   toasts: ToastItem[];
-  
+
   // Navigation & Filtering
   searchQuery: string;
   setSearchQuery: (query: string) => void;
@@ -66,7 +128,7 @@ interface StoreContextType {
   setSelectedCategory: (cat: string) => void;
   sortOption: string;
   setSortOption: (sort: string) => void;
-  
+
   // Modals & Navigation state
   selectedProduct: Product | null;
   setSelectedProduct: (p: Product | null) => void;
@@ -92,7 +154,7 @@ interface StoreContextType {
   cartSubtotal: number;
   cartDiscount: number;
   cartTotal: number;
-  applyCoupon: (code: string) => { success: boolean; message: string };
+  applyCoupon: (code: string, minPurchaseSubtotalOverride?: number) => Promise<{ success: boolean; message: string }>;
   removeCoupon: () => void;
 
   // Order operations
@@ -104,14 +166,14 @@ interface StoreContextType {
     paymentMethod: PaymentMethod;
   }) => Promise<Order>;
   updateOrderStatus: (
-    orderId: string, 
-    status: PaymentStatus, 
-    rejectionReason?: string, 
+    orderId: string,
+    status: PaymentStatus,
+    rejectionReason?: string,
     adminNotes?: string
   ) => Promise<void>;
   submitPaymentConfirmation: (
-    orderId: string, 
-    proofImageUrl?: string, 
+    orderId: string,
+    proofImageUrl?: string,
     buyerNote?: string
   ) => Promise<void>;
   fetchOrderById: (orderId: string) => Promise<Order | null>;
@@ -155,6 +217,49 @@ interface StoreContextType {
   removeToast: (id: string) => void;
 }
 
+const MY_ORDERS_STORAGE_KEY = 'toriq_my_orders';
+
+const DEFAULT_FAQS_LIST: FaqItem[] = INITIAL_FAQS.map((f, idx) => ({
+  id: `faq-${idx + 1}`,
+  question: f.question,
+  answer: f.answer
+}));
+
+function loadDeviceOrders(): Order[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(MY_ORDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDeviceOrders(list: Order[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(MY_ORDERS_STORAGE_KEY, JSON.stringify(list.slice(0, 30)));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+function getFriendlyFirebaseErrorMessage(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  if (raw.includes('permission-denied') || raw.includes('Missing or insufficient permissions')) {
+    return 'Akses ditolak Firestore. Pastikan Anda masuk dengan akun Google admin yang sah.';
+  }
+  if (raw.includes('Quota exceeded') || raw.includes('Free daily')) {
+    return 'Kuota harian Firestore tercapai.';
+  }
+  if (raw.includes('exceeds the maximum allowed size')) {
+    return 'Ukuran dokumen terlalu besar untuk Firestore (maks. 1MB). Gunakan gambar lebih ringkas atau tautan URL.';
+  }
+  return fallback;
+}
+
 const StoreContext = createContext<StoreContextType | undefined>(undefined);
 
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -174,22 +279,50 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return 'store';
   });
 
-  // In-memory admin Bearer session token (never stored in localStorage/sessionStorage)
-  const [adminToken, setAdminToken] = useState<string | null>(null);
+  // Firebase Auth State
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [isAdminVerified, setIsAdminVerified] = useState(false);
+  const [isAuthLoading, setIsAuthLoading] = useState(false);
 
-  const getAdminHeaders = useCallback(
-    (includeJson = true): Record<string, string> => {
-      const headers: Record<string, string> = {};
-      if (includeJson) {
-        headers['Content-Type'] = 'application/json';
+  // Clean up legacy local demo cache so stale pre-Firebase data never persists
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem('toriq_db_cache');
+        localStorage.removeItem('toriq_db_sync_timestamp');
+      } catch {
+        // Ignore
       }
-      if (adminToken) {
-        headers['Authorization'] = `Bearer ${adminToken}`;
+    }
+  }, []);
+
+  // Listen to Firebase Auth state changes
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
+      setFirebaseUser(user);
+      if (user) {
+        const verified = await checkIsUserAdmin(user);
+        if (!active) return;
+        setIsAdminVerified(verified);
+        if (verified) {
+          seedFirestoreDefaultsIfUnseeded().catch((err) => {
+            console.warn('[StoreContext] Initial Firestore seed skipped/failed:', err);
+          });
+        }
+      } else {
+        setIsAdminVerified(false);
       }
-      return headers;
-    },
-    [adminToken]
-  );
+      setAuthReady(true);
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
   // Sync URL with currentView cleanly without breaking Vercel /admin deep links
   useEffect(() => {
@@ -201,10 +334,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     } else if (currentView === 'confirmation') {
       if (!window.location.hash.startsWith('#konfirmasi')) {
-        window.location.hash = '#konfirmasi';
+        window.history.replaceState(null, '', '/#konfirmasi');
       }
     } else {
-      if (normalizedPath === '/admin' || window.location.hash === '#admin' || window.location.hash.startsWith('#konfirmasi')) {
+      if (
+        normalizedPath === '/admin' ||
+        window.location.hash === '#admin' ||
+        window.location.hash.startsWith('#konfirmasi')
+      ) {
         window.history.replaceState(null, '', '/');
       }
     }
@@ -232,30 +369,40 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, []);
 
-  // Loading States
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  // Meta sentinel & raw snapshot states (preventing demo defaults from overriding admin deletions)
+  const [metaLoaded, setMetaLoaded] = useState(false);
+  const [metaSeeded, setMetaSeeded] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
 
-  // Core Data States
-  const [products, setProducts] = useState<Product[]>([]);
+  const [productsFromDb, setProductsFromDb] = useState<Product[] | null>(null);
+  const [portfolioFromDb, setPortfolioFromDb] = useState<PortfolioProject[] | null>(null);
+  const [faqsFromDb, setFaqsFromDb] = useState<FaqItem[] | null>(null);
+  const [reviewsFromDb, setReviewsFromDb] = useState<Review[] | null>(null);
+  const [couponsFromDb, setCouponsFromDb] = useState<Coupon[] | null>(null);
+  const [adminOrdersFromDb, setAdminOrdersFromDb] = useState<Order[]>([]);
+  const [auditLogsFromDb, setAuditLogsFromDb] = useState<AuditLog[]>(INITIAL_AUDIT_LOGS);
+
+  const [settings, setSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
+  const [founder, setFounder] = useState<FounderProfile>(FOUNDER_PROFILE);
+  const [siteConfig, setSiteConfig] = useState<SiteComponentConfig>(INITIAL_SITE_CONFIG);
+
+  // Device-scoped orders for buyers (so visitors only see orders placed on their own browser)
+  const [myOrders, setMyOrders] = useState<Order[]>(loadDeviceOrders);
+
+  // Cart state (device-specific user shopping cart)
   const [cart, setCart] = useState<CartItem[]>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('toriq_cart');
       if (saved) {
-        try { return JSON.parse(saved); } catch (e) { console.error(e); }
+        try {
+          return JSON.parse(saved);
+        } catch (e) {
+          console.error(e);
+        }
       }
     }
     return [];
   });
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [coupons, setCoupons] = useState<Coupon[]>([]);
-  const [reviews, setReviews] = useState<Review[]>(INITIAL_REVIEWS);
-  const [settings, setSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
-  const [founder, setFounder] = useState<FounderProfile>(FOUNDER_PROFILE);
-  const [portfolio, setPortfolio] = useState<PortfolioProject[]>([]);
-  const [siteConfig, setSiteConfig] = useState<SiteComponentConfig>(INITIAL_SITE_CONFIG);
-  const [faqs, setFaqs] = useState<FaqItem[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
   // Coupon state
   const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
@@ -278,212 +425,348 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Toasts
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const addToast = (message: string, type: 'success' | 'info' | 'error' = 'info') => {
+  const addToast = useCallback((message: string, type: 'success' | 'info' | 'error' = 'info') => {
     const id = Math.random().toString(36).substring(2, 9);
     setToasts((prev) => [...prev, { id, message, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4000);
-  };
-
-  const removeToast = (id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
-
-  // Local helper for logging
-  const recordLocalLog = (action: string, target: string, details: string) => {
-    const log: AuditLog = {
-      id: 'log-' + Date.now(),
-      timestamp: new Date().toISOString(),
-      action,
-      target,
-      details
-    };
-    setAuditLogs((prev) => [log, ...prev.slice(0, 99)]);
-  };
-
-  // Persistent BroadcastChannel reference to prevent closing prematurely
-  const syncChannelRef = useRef<BroadcastChannel | null>(null);
-
-  // Helper to notify other tabs and trigger instant real-time synchronization
-  const broadcastDatabaseSync = () => {
-    try {
-      localStorage.setItem('toriq_db_sync_timestamp', Date.now().toString());
-    } catch (e) {}
-    try {
-      if (syncChannelRef.current) {
-        syncChannelRef.current.postMessage({ type: 'STORE_UPDATED', timestamp: Date.now() });
-      }
-    } catch (e) {}
-  };
-
-  // Helper to instantly persist latest state to local cache
-  const updateLocalCache = (overrides: Record<string, any> = {}) => {
-    try {
-      const cached = localStorage.getItem('toriq_db_cache');
-      const base = cached ? JSON.parse(cached) : {};
-      const updated = {
-        ...base,
-        products,
-        orders,
-        coupons,
-        reviews,
-        settings,
-        founder,
-        portfolio,
-        siteConfig,
-        faqs,
-        auditLogs,
-        ...overrides,
-        lastUpdated: new Date().toISOString()
-      };
-      localStorage.setItem('toriq_db_cache', JSON.stringify(updated));
-    } catch (e) {}
-  };
-
-  // =========================================================================
-  // AUTHORITATIVE BACKEND DATABASE FETCH
-  // Fetches latest data from server. Never displays demo if server has data!
-  // Uses functional equality checks to prevent re-render cascades and form-wipes.
-  // =========================================================================
-  const refreshDataFromServer = useCallback(async (silent: boolean = false) => {
-    try {
-      if (!silent) setIsSyncing(true);
-      const res = await fetch('/api/data', { cache: 'no-store' });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && json.data) {
-          const db = json.data;
-
-          if (Array.isArray(db.products)) {
-            setProducts((prev) => (JSON.stringify(prev) === JSON.stringify(db.products) ? prev : db.products));
-          }
-          if (Array.isArray(db.orders)) {
-            setOrders((prev) => (JSON.stringify(prev) === JSON.stringify(db.orders) ? prev : db.orders));
-          }
-          if (Array.isArray(db.coupons)) {
-            setCoupons((prev) => (JSON.stringify(prev) === JSON.stringify(db.coupons) ? prev : db.coupons));
-          }
-          if (Array.isArray(db.reviews)) {
-            setReviews((prev) => (JSON.stringify(prev) === JSON.stringify(db.reviews) ? prev : db.reviews));
-          }
-          if (db.settings) {
-            setSettings((prev) => (JSON.stringify(prev) === JSON.stringify(db.settings) ? prev : db.settings));
-          }
-          if (db.founder) {
-            setFounder((prev) => (JSON.stringify(prev) === JSON.stringify(db.founder) ? prev : db.founder));
-          }
-          if (Array.isArray(db.portfolio)) {
-            setPortfolio((prev) => (JSON.stringify(prev) === JSON.stringify(db.portfolio) ? prev : db.portfolio));
-          }
-          if (db.siteConfig) {
-            setSiteConfig((prev) => (JSON.stringify(prev) === JSON.stringify(db.siteConfig) ? prev : db.siteConfig));
-          }
-          if (Array.isArray(db.faqs)) {
-            setFaqs((prev) => (JSON.stringify(prev) === JSON.stringify(db.faqs) ? prev : db.faqs));
-          }
-          if (Array.isArray(db.auditLogs)) {
-            setAuditLogs((prev) => (JSON.stringify(prev) === JSON.stringify(db.auditLogs) ? prev : db.auditLogs));
-          }
-
-          // Update backup cache in localStorage
-          try {
-            localStorage.setItem('toriq_db_cache', JSON.stringify(db));
-          } catch (e) {
-            // Quota or disabled, ignore
-          }
-          return;
-        }
-      }
-      throw new Error('API response was not successful');
-    } catch (err) {
-      console.warn('[StoreContext] Could not fetch server database, checking local backup:', err);
-      // Fallback: check cached database in localStorage
-      try {
-        const cached = localStorage.getItem('toriq_db_cache');
-        if (cached) {
-          const normalizedJson = cached.replaceAll('/src/assets/images/', '/images/');
-          const db = JSON.parse(normalizedJson);
-          if (Array.isArray(db.products)) setProducts(db.products);
-          if (Array.isArray(db.orders)) setOrders(db.orders);
-          if (Array.isArray(db.coupons)) setCoupons(db.coupons);
-          if (db.settings) setSettings(db.settings);
-          if (db.founder) setFounder(db.founder);
-          if (Array.isArray(db.portfolio)) setPortfolio(db.portfolio);
-          if (db.siteConfig) setSiteConfig(db.siteConfig);
-          if (Array.isArray(db.faqs)) setFaqs(db.faqs);
-          if (Array.isArray(db.auditLogs)) setAuditLogs(db.auditLogs);
-          return;
-        }
-      } catch (cacheErr) {
-        console.error('Failed to parse cached database:', cacheErr);
-      }
-
-      // Last resort: initial dataset
-      setProducts(INITIAL_PRODUCTS);
-      setCoupons(INITIAL_COUPONS);
-      setSettings(DEFAULT_STORE_SETTINGS);
-      setFounder(FOUNDER_PROFILE);
-      setPortfolio(INITIAL_PORTFOLIO);
-      setSiteConfig(INITIAL_SITE_CONFIG);
-      setFaqs(INITIAL_FAQS.map((f, i) => ({ id: `faq-${i + 1}`, question: f.question, answer: f.answer })));
-      setAuditLogs(INITIAL_AUDIT_LOGS);
-    } finally {
-      if (!silent) setIsSyncing(false);
-      setIsInitialLoading(false);
-    }
+    }, 4500);
   }, []);
 
-  // Initial load on mount & Real-time cross-tab synchronization
+  const removeToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Persist device buyer orders
   useEffect(() => {
-    refreshDataFromServer();
+    saveDeviceOrders(myOrders);
+  }, [myOrders]);
 
-    // 1. BroadcastChannel for instant same-browser cross-tab sync
-    try {
-      syncChannelRef.current = new BroadcastChannel('toriq_store_sync');
-      syncChannelRef.current.onmessage = (event: MessageEvent) => {
-        if (event.data?.type === 'STORE_UPDATED') {
-          refreshDataFromServer(true);
-        }
-      };
-    } catch (e) {}
-
-    // 2. Storage event listener (triggers in other tabs when localStorage changes)
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === 'toriq_db_sync_timestamp' || e.key === 'toriq_db_cache') {
-        refreshDataFromServer(true);
+  // Live Firestore listeners: Meta + Singleton Settings/Founder/SiteConfig + Portfolio + FAQs + Reviews
+  useEffect(() => {
+    const unsubMeta = onSnapshot(
+      doc(db, 'store', 'meta'),
+      (snap) => {
+        setMetaSeeded(Boolean(snap.exists() && snap.data()?.seeded === true));
+        setMetaLoaded(true);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'store/meta');
       }
-    };
-    window.addEventListener('storage', handleStorage);
+    );
 
-    // 3. Focus event listener (refreshes immediately whenever user switches back to this tab)
-    const handleFocus = () => {
-      refreshDataFromServer(true);
-    };
-    window.addEventListener('focus', handleFocus);
+    const unsubSettings = onSnapshot(
+      doc(db, 'store', 'settings'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as StoreSettings;
+          setSettings({
+            ...DEFAULT_STORE_SETTINGS,
+            ...data,
+            logoUrl: data.logoUrl ? normalizeAssetPath(data.logoUrl) : undefined,
+            qrisImageUrl: data.qrisImageUrl ? normalizeAssetPath(data.qrisImageUrl) : undefined
+          });
+        } else {
+          setSettings(DEFAULT_STORE_SETTINGS);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'store/settings');
+      }
+    );
 
-    // 4. Periodic polling (every 4s) to guarantee real-time updates across multiple browsers or devices
-    const pollInterval = setInterval(() => {
-      refreshDataFromServer(true);
-    }, 4000);
+    const unsubFounder = onSnapshot(
+      doc(db, 'store', 'founder'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as FounderProfile;
+          setFounder({
+            ...FOUNDER_PROFILE,
+            ...data,
+            photo: normalizeAssetPath(data.photo) || FOUNDER_PROFILE.photo,
+            socialLinks: {
+              ...FOUNDER_PROFILE.socialLinks,
+              ...(data.socialLinks || {})
+            }
+          });
+        } else {
+          setFounder(FOUNDER_PROFILE);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'store/founder');
+      }
+    );
+
+    const unsubSiteConfig = onSnapshot(
+      doc(db, 'store', 'siteConfig'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as SiteComponentConfig;
+          setSiteConfig({
+            ...INITIAL_SITE_CONFIG,
+            ...data,
+            heroImage: data.heroImage ? normalizeAssetPath(data.heroImage) : INITIAL_SITE_CONFIG.heroImage
+          });
+        } else {
+          setSiteConfig(INITIAL_SITE_CONFIG);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'store/siteConfig');
+      }
+    );
+
+    const unsubPortfolio = onSnapshot(
+      query(collection(db, 'portfolio'), limit(100)),
+      (snap) => {
+        const list = snap.docs.map((d) => {
+          const item = d.data() as PortfolioProject;
+          return {
+            ...item,
+            image: normalizeAssetPath(item.image)
+          };
+        });
+        setPortfolioFromDb(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'portfolio');
+      }
+    );
+
+    const unsubFaqs = onSnapshot(
+      query(collection(db, 'faqs'), limit(100)),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as FaqItem);
+        setFaqsFromDb(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'faqs');
+      }
+    );
+
+    const unsubReviews = onSnapshot(
+      query(collection(db, 'reviews'), limit(50)),
+      (snap) => {
+        const list = snap.docs.map((d) => {
+          const item = d.data() as Review;
+          return {
+            ...item,
+            avatar: item.avatar ? normalizeAssetPath(item.avatar) : undefined
+          };
+        });
+        setReviewsFromDb(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'reviews');
+      }
+    );
 
     return () => {
-      if (syncChannelRef.current) {
-        syncChannelRef.current.close();
-        syncChannelRef.current = null;
-      }
-      window.removeEventListener('storage', handleStorage);
-      window.removeEventListener('focus', handleFocus);
-      clearInterval(pollInterval);
+      unsubMeta();
+      unsubSettings();
+      unsubFounder();
+      unsubSiteConfig();
+      unsubPortfolio();
+      unsubFaqs();
+      unsubReviews();
     };
-  }, [refreshDataFromServer]);
+  }, []);
 
-  // When switching views (e.g. from admin back to store), immediately refresh data
+  // Live Products Listener (authReady-gated so visitors only list published products and admins see drafts too)
   useEffect(() => {
-    if (currentView === 'store') {
-      refreshDataFromServer(true);
+    if (!authReady) return;
+
+    const productsQuery = isAdminVerified
+      ? query(collection(db, 'products'), limit(100))
+      : query(collection(db, 'products'), where('status', '==', 'published'), limit(100));
+
+    const unsubProducts = onSnapshot(
+      productsQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => {
+            const p = d.data() as Product;
+            return {
+              ...p,
+              thumbnail: normalizeAssetPath(p.thumbnail),
+              gallery: Array.isArray(p.gallery) ? p.gallery.map(normalizeAssetPath) : []
+            };
+          })
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        setProductsFromDb(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'products');
+      }
+    );
+
+    return () => {
+      unsubProducts();
+    };
+  }, [authReady, isAdminVerified]);
+
+  // Admin-Only Live Listeners (Coupons, Orders PII, Audit Logs)
+  useEffect(() => {
+    if (!authReady || !isAdminVerified) {
+      setCouponsFromDb(null);
+      setAdminOrdersFromDb([]);
+      return;
     }
-  }, [currentView, refreshDataFromServer]);
+
+    const unsubCoupons = onSnapshot(
+      query(collection(db, 'coupons'), limit(100)),
+      (snap) => {
+        setCouponsFromDb(snap.docs.map((d) => d.data() as Coupon));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'coupons');
+      }
+    );
+
+    const unsubOrders = onSnapshot(
+      query(collection(db, 'orders'), limit(100)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as Order)
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        setAdminOrdersFromDb(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'orders');
+      }
+    );
+
+    const unsubLogs = onSnapshot(
+      query(collection(db, 'audit_logs'), limit(100)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as AuditLog)
+          .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+        setAuditLogsFromDb(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'audit_logs');
+      }
+    );
+
+    return () => {
+      unsubCoupons();
+      unsubOrders();
+      unsubLogs();
+    };
+  }, [authReady, isAdminVerified]);
+
+  // Authoritative derived collections:
+  // Once Firestore `store/meta` (`seeded === true`) exists, NEVER fall back to INITIAL_* demo data!
+  const products = useMemo(() => {
+    if (productsFromDb === null) return [];
+    if (productsFromDb.length > 0) return productsFromDb;
+    return metaSeeded ? [] : INITIAL_PRODUCTS;
+  }, [productsFromDb, metaSeeded]);
+
+  const portfolio = useMemo(() => {
+    if (portfolioFromDb === null) return [];
+    if (portfolioFromDb.length > 0) return portfolioFromDb;
+    return metaSeeded ? [] : INITIAL_PORTFOLIO;
+  }, [portfolioFromDb, metaSeeded]);
+
+  const faqs = useMemo(() => {
+    if (faqsFromDb === null) return [];
+    if (faqsFromDb.length > 0) return faqsFromDb;
+    return metaSeeded ? [] : DEFAULT_FAQS_LIST;
+  }, [faqsFromDb, metaSeeded]);
+
+  const reviews = useMemo(() => {
+    if (reviewsFromDb === null) return INITIAL_REVIEWS;
+    if (reviewsFromDb.length > 0) return reviewsFromDb;
+    return metaSeeded ? [] : INITIAL_REVIEWS;
+  }, [reviewsFromDb, metaSeeded]);
+
+  const coupons = useMemo(() => {
+    if (isAdminVerified && couponsFromDb !== null) {
+      return couponsFromDb;
+    }
+    return INITIAL_COUPONS;
+  }, [isAdminVerified, couponsFromDb]);
+
+  const orders = useMemo(() => {
+    return isAdminVerified ? adminOrdersFromDb : myOrders;
+  }, [isAdminVerified, adminOrdersFromDb, myOrders]);
+
+  const auditLogs = useMemo(() => auditLogsFromDb, [auditLogsFromDb]);
+
+  const isInitialLoading = !authReady || !metaLoaded || productsFromDb === null;
+
+  // Keep currentOrder synchronized when live orders update
+  useEffect(() => {
+    if (!currentOrder) return;
+    const match = orders.find(
+      (o) => o.id === currentOrder.id || o.orderNumber === currentOrder.orderNumber
+    );
+    if (match && JSON.stringify(match) !== JSON.stringify(currentOrder)) {
+      setCurrentOrder(match);
+    }
+  }, [orders, currentOrder]);
+
+  // Auth Actions
+  const signInAdmin = useCallback(async (): Promise<AdminSignInResult> => {
+    setIsAuthLoading(true);
+    try {
+      const user = await signInAdminWithGoogle();
+      setFirebaseUser(user);
+      const allowed = await checkIsUserAdmin(user);
+      if (!allowed) {
+        setIsAdminVerified(false);
+        return {
+          success: false,
+          unauthorizedEmail: user.email || undefined,
+          error: `Akun ${user.email || 'ini'} belum terdaftar sebagai Administrator toko.`
+        };
+      }
+      setIsAdminVerified(true);
+      await seedFirestoreDefaultsIfUnseeded();
+      addToast('Berhasil masuk dengan Google! Database Firebase Live aktif.', 'success');
+      return { success: true };
+    } catch (error: unknown) {
+      const errCode = (error as { code?: string })?.code || '';
+      if (errCode === 'auth/popup-closed-by-user') {
+        return { success: false, error: 'Jendela login Google ditutup sebelum selesai.' };
+      }
+      if (errCode === 'auth/unauthorized-domain') {
+        return {
+          success: false,
+          error:
+            'Domain ini belum terdaftar di Firebase Authentication Authorized Domains. Tambahkan domain vercel.app Anda di Firebase Console.'
+        };
+      }
+      const message = error instanceof Error ? error.message : 'Gagal masuk dengan Google.';
+      return { success: false, error: message };
+    } finally {
+      setIsAuthLoading(false);
+    }
+  }, [addToast]);
+
+  const signOutAdmin = useCallback(async () => {
+    setIsAuthLoading(true);
+    try {
+      await signOutFirebase();
+      setFirebaseUser(null);
+      setIsAdminVerified(false);
+      addToast('Sesi administrator telah ditutup', 'info');
+    } catch (error) {
+      console.error('[Auth] Sign out failed:', error);
+      addToast('Gagal keluar dari akun Google', 'error');
+    } finally {
+      setIsAuthLoading(false);
+    }
+  }, [addToast]);
+
+  // Compatibility refresh hook (Firestore streams continuously via onSnapshot)
+  const refreshDataFromServer = useCallback(async () => {
+    setIsSyncing(true);
+    setTimeout(() => setIsSyncing(false), 400);
+  }, []);
 
   // Deep-link support for SEO sitemap URLs (/produk/:slug and /kategori/:category)
   const hasAppliedDeepLinkRef = useRef(false);
@@ -513,7 +796,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [products]);
 
-  // Sync cart to localStorage (cart is device-specific user session state)
+  // Deep-link support for #konfirmasi?order=...
+  useEffect(() => {
+    if (typeof window === 'undefined' || currentView !== 'confirmation' || currentOrder) return;
+    const hash = window.location.hash;
+    const match = hash.match(/order=([A-Za-z0-9_-]+)/);
+    if (match?.[1]) {
+      const found = orders.find((o) => o.orderNumber === match[1] || o.id === match[1]);
+      if (found) {
+        setCurrentOrder(found);
+      }
+    }
+  }, [currentView, currentOrder, orders]);
+
+  // Sync cart to localStorage
   useEffect(() => {
     try {
       localStorage.setItem('toriq_cart', JSON.stringify(cart));
@@ -568,18 +864,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setAppliedCoupon(null);
   };
 
-  const applyCoupon = (code: string): { success: boolean; message: string } => {
+  const applyCoupon = async (
+    code: string,
+    minPurchaseSubtotalOverride?: number
+  ): Promise<{ success: boolean; message: string }> => {
     const trimmed = code.trim().toUpperCase();
-    const found = coupons.find((c) => c.code.toUpperCase() === trimmed && c.isActive);
-
-    if (!found) {
-      return { success: false, message: 'Kode kupon tidak valid atau sudah kedaluwarsa' };
+    if (!trimmed) {
+      return { success: false, message: 'Masukkan kode kupon terlebih dahulu.' };
     }
 
-    if (cartSubtotal < found.minPurchase) {
-      return { 
-        success: false, 
-        message: `Minimal belanja untuk kupon ini adalah Rp ${found.minPurchase.toLocaleString('id-ID')}` 
+    let found: Coupon | null = null;
+
+    if (metaSeeded) {
+      const liveCoupon = await lookupCouponLive(trimmed);
+      if (liveCoupon && liveCoupon.isActive) {
+        found = liveCoupon;
+      }
+    }
+
+    if (!found && !metaSeeded) {
+      found = coupons.find((c) => c.code.toUpperCase() === trimmed && c.isActive) || null;
+    }
+
+    if (!found) {
+      return { success: false, message: 'Kode kupon tidak valid atau sudah tidak aktif' };
+    }
+
+    const subtotalToCheck = minPurchaseSubtotalOverride ?? cartSubtotal;
+    if (subtotalToCheck < found.minPurchase) {
+      return {
+        success: false,
+        message: `Minimal belanja untuk kupon ini adalah Rp ${found.minPurchase.toLocaleString('id-ID')}`
       };
     }
 
@@ -593,7 +908,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // =========================================================================
-  // ORDER CREATION & STATUS UPDATES (Persisted to backend immediately)
+  // ORDER OPERATIONS (Firestore Live + Privacy-Isolated Buyer Tracking)
   // =========================================================================
   const createOrder = async (buyerData: {
     customerName: string;
@@ -627,37 +942,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       paymentMethod: buyerData.paymentMethod,
       paymentStatus: 'Menunggu Pembayaran',
       createdAt: new Date().toISOString(),
-      qrisData: buyerData.paymentMethod === 'qris' || buyerData.paymentMethod === 'gopay' ? {
-        qrString: `00020101021226670014ID.LINKAJA.WWW01189360091800000000000215${orderNumber}5204581253033605406${cartTotal}5802ID5919TORIQ DIGITAL STORE6007JAKARTA6304`,
-        expiredAt: new Date(Date.now() + 15 * 60 * 1000).toISOString()
-      } : undefined,
-      vaNumber: buyerData.paymentMethod.includes('va') 
+      qrisData:
+        buyerData.paymentMethod === 'qris' || buyerData.paymentMethod === 'gopay'
+          ? {
+              qrString: `00020101021226670014ID.LINKAJA.WWW01189360091800000000000215${orderNumber}5204581253033605406${cartTotal}5802ID5919TORIQ DIGITAL STORE6007JAKARTA6304`,
+              expiredAt: new Date(Date.now() + 15 * 60 * 1000).toISOString()
+            }
+          : undefined,
+      vaNumber: buyerData.paymentMethod.includes('va')
         ? '8801' + Math.floor(1000000000 + Math.random() * 9000000000)
         : undefined
     };
 
-    // Optimistic local state update
-    setOrders((prev) => [newOrder, ...prev]);
-    recordLocalLog('ORDER_CREATE', newOrder.orderNumber, `Customer: ${newOrder.customerName}, Total: Rp ${newOrder.totalAmount.toLocaleString('id-ID')}`);
-
-    if (appliedCoupon) {
-      setCoupons((prev) =>
-        prev.map((c) => (c.code === appliedCoupon.code ? { ...c, usageCount: c.usageCount + 1 } : c))
-      );
-    }
-
-    // Save permanently to server database
     try {
-      await fetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newOrder)
-      });
-    } catch (err) {
-      console.error('Failed to sync order to server:', err);
+      await createOrderLive(newOrder);
+      setMyOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== newOrder.id)]);
+      return newOrder;
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal menyimpan pesanan ke database.'), 'error');
+      throw error;
     }
-
-    return newOrder;
   };
 
   const openPaymentConfirmation = (order: Order) => {
@@ -668,105 +972,172 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const fetchOrderById = async (orderId: string): Promise<Order | null> => {
-    try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`);
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && json.order) {
-          const freshOrder: Order = json.order;
-          setOrders((prev) => {
-            const exists = prev.some((o) => o.id === freshOrder.id || o.orderNumber === freshOrder.orderNumber);
-            if (exists) {
-              return prev.map((o) => (o.id === freshOrder.id || o.orderNumber === freshOrder.orderNumber) ? freshOrder : o);
-            }
-            return [freshOrder, ...prev];
-          });
-          if (currentOrder && (currentOrder.id === freshOrder.id || currentOrder.orderNumber === freshOrder.orderNumber)) {
-            setCurrentOrder(freshOrder);
+  const fetchOrderById = useCallback(
+    async (orderId: string): Promise<Order | null> => {
+      const existing =
+        orders.find((o) => o.id === orderId || o.orderNumber === orderId) ||
+        (currentOrder && (currentOrder.id === orderId || currentOrder.orderNumber === orderId)
+          ? currentOrder
+          : null);
+
+      const lookupOrderNumber = existing?.orderNumber || orderId;
+      try {
+        const snapshot = await fetchOrderStatusLive(lookupOrderNumber);
+        if (snapshot && existing) {
+          const merged: Order = {
+            ...existing,
+            paymentStatus: snapshot.paymentStatus,
+            paidAt: snapshot.paidAt ?? existing.paidAt,
+            verifiedAt: snapshot.verifiedAt ?? existing.verifiedAt,
+            rejectionReason: snapshot.rejectionReason ?? existing.rejectionReason,
+            adminNotes: snapshot.adminNotes ?? existing.adminNotes
+          };
+          setMyOrders((prev) =>
+            prev.map((o) =>
+              o.id === merged.id || o.orderNumber === merged.orderNumber ? merged : o
+            )
+          );
+          if (
+            currentOrder &&
+            (currentOrder.id === merged.id || currentOrder.orderNumber === merged.orderNumber)
+          ) {
+            setCurrentOrder(merged);
           }
-          return freshOrder;
+          return merged;
         }
+      } catch (err) {
+        console.warn('[StoreContext] Failed refreshing order status from Firestore:', err);
       }
-    } catch (err) {
-      console.warn('Failed to fetch order from server, checking local state:', err);
-    }
-    const found = orders.find((o) => o.id === orderId || o.orderNumber === orderId) || null;
-    return found;
-  };
+      return existing;
+    },
+    [orders, currentOrder]
+  );
 
   const submitPaymentConfirmation = async (
-    orderId: string, 
-    proofImageUrl?: string, 
+    orderId: string,
+    proofImageUrl?: string,
     buyerNote?: string
   ) => {
-    await updateOrderStatus(orderId, 'Menunggu Konfirmasi Admin', undefined, buyerNote);
-    if (proofImageUrl) {
-      setOrders((prev) =>
-        prev.map((o) => {
-          if (o.id === orderId || o.orderNumber === orderId) {
-            return { ...o, proofImageUrl };
-          }
-          return o;
-        })
+    const target =
+      orders.find((o) => o.id === orderId || o.orderNumber === orderId) ||
+      (currentOrder && (currentOrder.id === orderId || currentOrder.orderNumber === orderId)
+        ? currentOrder
+        : null);
+
+    const resolvedId = target?.id || orderId;
+    const resolvedNumber = target?.orderNumber || orderId;
+
+    try {
+      await submitPaymentProofLive(resolvedId, resolvedNumber, proofImageUrl, buyerNote);
+      setMyOrders((prev) =>
+        prev.map((o) =>
+          o.id === resolvedId || o.orderNumber === resolvedNumber
+            ? {
+                ...o,
+                paymentStatus: 'Menunggu Konfirmasi Admin',
+                proofImageUrl: proofImageUrl ?? o.proofImageUrl,
+                adminNotes: buyerNote ?? o.adminNotes
+              }
+            : o
+        )
       );
-      if (currentOrder && (currentOrder.id === orderId || currentOrder.orderNumber === orderId)) {
-        setCurrentOrder((prev) => (prev ? { ...prev, proofImageUrl } : null));
+      if (
+        currentOrder &&
+        (currentOrder.id === resolvedId || currentOrder.orderNumber === resolvedNumber)
+      ) {
+        setCurrentOrder((prev) =>
+          prev
+            ? {
+                ...prev,
+                paymentStatus: 'Menunggu Konfirmasi Admin',
+                proofImageUrl: proofImageUrl ?? prev.proofImageUrl,
+                adminNotes: buyerNote ?? prev.adminNotes
+              }
+            : null
+        );
       }
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal mengirim konfirmasi pembayaran.'), 'error');
+      throw error;
     }
-    addToast('Konfirmasi terkirim! Admin sedang memverifikasi mutasi rekening Anda.', 'info');
   };
 
   const updateOrderStatus = async (
-    orderId: string, 
-    status: PaymentStatus, 
-    rejectionReason?: string, 
+    orderId: string,
+    status: PaymentStatus,
+    rejectionReason?: string,
     adminNotes?: string
   ) => {
-    setOrders((prev) =>
-      prev.map((order) => {
-        if (order.id === orderId || order.orderNumber === orderId) {
-          recordLocalLog('ORDER_STATUS_UPDATE', order.orderNumber, `Status changed from ${order.paymentStatus} to ${status}${rejectionReason ? ` (Alasan: ${rejectionReason})` : ''}`);
-          const isVerified = status === 'Pembayaran Terverifikasi' || status === 'paid';
-          return {
-            ...order,
-            paymentStatus: status,
-            paidAt: isVerified ? (order.paidAt || new Date().toISOString()) : order.paidAt,
-            verifiedAt: isVerified ? (order.verifiedAt || new Date().toISOString()) : order.verifiedAt,
-            rejectionReason: rejectionReason !== undefined ? rejectionReason : order.rejectionReason,
-            adminNotes: adminNotes !== undefined ? adminNotes : order.adminNotes
-          };
-        }
-        return order;
-      })
-    );
+    const target =
+      orders.find((o) => o.id === orderId || o.orderNumber === orderId) ||
+      (currentOrder && (currentOrder.id === orderId || currentOrder.orderNumber === orderId)
+        ? currentOrder
+        : null);
 
-    if (currentOrder && (currentOrder.id === orderId || currentOrder.orderNumber === orderId)) {
-      const isVerified = status === 'Pembayaran Terverifikasi' || status === 'paid';
-      setCurrentOrder((prev) => (prev ? {
-        ...prev,
-        paymentStatus: status,
-        paidAt: isVerified ? (prev.paidAt || new Date().toISOString()) : prev.paidAt,
-        verifiedAt: isVerified ? (prev.verifiedAt || new Date().toISOString()) : prev.verifiedAt,
-        rejectionReason: rejectionReason !== undefined ? rejectionReason : prev.rejectionReason,
-        adminNotes: adminNotes !== undefined ? adminNotes : prev.adminNotes
-      } : null));
-    }
+    const resolvedId = target?.id || orderId;
+    const resolvedNumber = target?.orderNumber || orderId;
 
-    // Save permanently to server database
     try {
-      await fetch(`/api/orders/${encodeURIComponent(orderId)}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status, rejectionReason, adminNotes })
-      });
-    } catch (err) {
-      console.error('Failed to update order status on server:', err);
+      if (!isAdminVerified && status === 'Menunggu Konfirmasi Admin') {
+        await submitPaymentProofLive(resolvedId, resolvedNumber, undefined, adminNotes);
+      } else {
+        await updateOrderStatusLive(resolvedId, resolvedNumber, status, {
+          rejectionReason,
+          adminNotes,
+          paidAt: target?.paidAt,
+          verifiedAt: target?.verifiedAt
+        });
+        if (isAdminVerified) {
+          void logAuditLive(
+            'ORDER_STATUS_UPDATE',
+            resolvedNumber,
+            `Status diubah ke ${status}${rejectionReason ? ` (Alasan: ${rejectionReason})` : ''}`
+          );
+        }
+      }
+
+      const isVerified = status === 'Pembayaran Terverifikasi' || status === 'paid' || status === 'Selesai';
+      const nowIso = new Date().toISOString();
+      setMyOrders((prev) =>
+        prev.map((o) =>
+          o.id === resolvedId || o.orderNumber === resolvedNumber
+            ? {
+                ...o,
+                paymentStatus: status,
+                paidAt: isVerified ? o.paidAt || nowIso : o.paidAt,
+                verifiedAt: isVerified ? o.verifiedAt || nowIso : o.verifiedAt,
+                rejectionReason: rejectionReason !== undefined ? rejectionReason : o.rejectionReason,
+                adminNotes: adminNotes !== undefined ? adminNotes : o.adminNotes
+              }
+            : o
+        )
+      );
+      if (
+        currentOrder &&
+        (currentOrder.id === resolvedId || currentOrder.orderNumber === resolvedNumber)
+      ) {
+        setCurrentOrder((prev) =>
+          prev
+            ? {
+                ...prev,
+                paymentStatus: status,
+                paidAt: isVerified ? prev.paidAt || nowIso : prev.paidAt,
+                verifiedAt: isVerified ? prev.verifiedAt || nowIso : prev.verifiedAt,
+                rejectionReason:
+                  rejectionReason !== undefined ? rejectionReason : prev.rejectionReason,
+                adminNotes: adminNotes !== undefined ? adminNotes : prev.adminNotes
+              }
+            : null
+        );
+      }
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal memperbarui status pesanan.'), 'error');
+      throw error;
     }
   };
 
-  const findOrderByIdOrEmail = (query: string): Order[] => {
-    const q = query.trim().toLowerCase();
+  const findOrderByIdOrEmail = (queryText: string): Order[] => {
+    const q = queryText.trim().toLowerCase();
     if (!q) return [];
     return orders.filter(
       (o) =>
@@ -777,353 +1148,234 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // =========================================================================
-  // ADMIN PRODUCT OPERATIONS (Permanent Backend Storage)
+  // ADMIN PRODUCT OPERATIONS (Firebase Firestore Live)
   // =========================================================================
   const addProduct = async (productData: Omit<Product, 'id' | 'createdAt'>) => {
-    const tempId = 'prod-' + Date.now();
     const newProduct: Product = {
       ...productData,
-      id: tempId,
+      id: 'prod-' + Date.now(),
       createdAt: new Date().toISOString()
     };
-    
-    // Optimistic UI update & instant local cache persist
-    setProducts((prev) => {
-      const next = [newProduct, ...prev];
-      updateLocalCache({ products: next });
-      return next;
-    });
-    recordLocalLog('PRODUCT_ADD', newProduct.title, `Category: ${newProduct.category}, Price: Rp ${newProduct.price}`);
-    addToast(`Produk "${newProduct.title}" berhasil ditambahkan & tersimpan permanen!`, 'success');
-    broadcastDatabaseSync();
-
     try {
-      const res = await fetch('/api/products', {
-        method: 'POST',
-        headers: getAdminHeaders(),
-        body: JSON.stringify(newProduct)
-      });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.product && json.product.id !== tempId) {
-          setProducts((prev) => {
-            const next = prev.map((p) => (p.id === tempId ? json.product : p));
-            updateLocalCache({ products: next });
-            return next;
-          });
-        }
-      }
-      broadcastDatabaseSync();
-    } catch (err) {
-      console.error('Failed to persist product:', err);
-      addToast('Catatan: Perubahan disimpan di sesi lokal (server offline)', 'info');
+      await upsertProductLive(newProduct);
+      void logAuditLive(
+        'PRODUCT_ADD',
+        newProduct.title,
+        `Category: ${newProduct.category}, Price: Rp ${newProduct.price}`
+      );
+      addToast(`Produk "${newProduct.title}" berhasil disimpan secara live!`, 'success');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal menambahkan produk ke Firebase.'), 'error');
+      throw error;
     }
   };
 
   const updateProduct = async (id: string, updates: Partial<Product>) => {
-    setProducts((prev) => {
-      const next = prev.map((p) => (p.id === id ? { ...p, ...updates } : p));
-      updateLocalCache({ products: next });
-      return next;
-    });
-    recordLocalLog('PRODUCT_UPDATE', id, `Updated keys: ${Object.keys(updates).join(', ')}`);
-    addToast('Perubahan produk berhasil disimpan permanen ke database', 'success');
-    broadcastDatabaseSync();
-
+    const existing = products.find((p) => p.id === id);
+    if (!existing) {
+      addToast('Produk tidak ditemukan di database.', 'error');
+      return;
+    }
+    const merged: Product = {
+      ...existing,
+      ...updates,
+      id: existing.id,
+      createdAt: existing.createdAt
+    };
     try {
-      await fetch(`/api/products/${encodeURIComponent(id)}`, {
-        method: 'PUT',
-        headers: getAdminHeaders(),
-        body: JSON.stringify(updates)
-      });
-      broadcastDatabaseSync();
-    } catch (err) {
-      console.error('Failed to update product on server:', err);
+      await updateProductLive(id, merged);
+      void logAuditLive('PRODUCT_UPDATE', merged.title, `Updated keys: ${Object.keys(updates).join(', ')}`);
+      addToast('Perubahan produk tersimpan & langsung tampil di toko!', 'success');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal memperbarui produk di Firebase.'), 'error');
+      throw error;
     }
   };
 
   const deleteProduct = async (id: string) => {
     const target = products.find((p) => p.id === id);
-    setProducts((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      updateLocalCache({ products: next });
-      return next;
-    });
-    recordLocalLog('PRODUCT_DELETE', target?.title || id, 'Product removed from permanent database');
-    addToast('Produk berhasil dihapus dari database', 'info');
-    broadcastDatabaseSync();
-
     try {
-      await fetch(`/api/products/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: getAdminHeaders(false)
-      });
-      broadcastDatabaseSync();
-    } catch (err) {
-      console.error('Failed to delete product on server:', err);
+      await deleteProductLive(id);
+      void logAuditLive('PRODUCT_DELETE', target?.title || id, 'Produk dihapus dari Firestore');
+      addToast('Produk berhasil dihapus dari database live', 'info');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal menghapus produk dari Firebase.'), 'error');
+      throw error;
     }
   };
 
   // =========================================================================
-  // ADMIN PORTFOLIO OPERATIONS (Permanent Backend Storage)
+  // ADMIN PORTFOLIO OPERATIONS (Firebase Firestore Live)
   // =========================================================================
   const addPortfolioProject = async (proj: Omit<PortfolioProject, 'id'>) => {
     const newProj: PortfolioProject = {
       ...proj,
       id: 'port-' + Date.now()
     };
-    setPortfolio((prev) => {
-      const next = [newProj, ...prev];
-      updateLocalCache({ portfolio: next });
-      return next;
-    });
-    recordLocalLog('PORTFOLIO_ADD', newProj.title, `Client: ${newProj.client}`);
-    addToast('Proyek portofolio berhasil disimpan secara permanen!', 'success');
-    broadcastDatabaseSync();
-
     try {
-      await fetch('/api/portfolio', {
-        method: 'POST',
-        headers: getAdminHeaders(),
-        body: JSON.stringify(newProj)
-      });
-      broadcastDatabaseSync();
-    } catch (err) {
-      console.error('Failed to save portfolio to server:', err);
+      await upsertPortfolioLive(newProj);
+      void logAuditLive('PORTFOLIO_ADD', newProj.title, `Client: ${newProj.client}`);
+      addToast('Proyek portofolio tersimpan & langsung muncul di beranda!', 'success');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal menyimpan portofolio ke Firebase.'), 'error');
+      throw error;
     }
   };
 
   const updatePortfolioProject = async (id: string, updates: Partial<PortfolioProject>) => {
-    setPortfolio((prev) => {
-      const next = prev.map((p) => (p.id === id ? { ...p, ...updates } : p));
-      updateLocalCache({ portfolio: next });
-      return next;
-    });
-    recordLocalLog('PORTFOLIO_UPDATE', id, `Updated keys: ${Object.keys(updates).join(', ')}`);
-    addToast('Proyek portofolio diperbarui & disimpan permanen', 'success');
-    broadcastDatabaseSync();
-
+    const existing = portfolio.find((p) => p.id === id);
+    if (!existing) return;
+    const merged: PortfolioProject = { ...existing, ...updates, id: existing.id };
     try {
-      await fetch(`/api/portfolio/${encodeURIComponent(id)}`, {
-        method: 'PUT',
-        headers: getAdminHeaders(),
-        body: JSON.stringify(updates)
-      });
-      broadcastDatabaseSync();
-    } catch (err) {
-      console.error('Failed to update portfolio on server:', err);
+      await upsertPortfolioLive(merged);
+      void logAuditLive('PORTFOLIO_UPDATE', merged.title, `Updated keys: ${Object.keys(updates).join(', ')}`);
+      addToast('Proyek portofolio diperbarui & langsung live!', 'success');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal memperbarui portofolio di Firebase.'), 'error');
+      throw error;
     }
   };
 
   const deletePortfolioProject = async (id: string) => {
-    setPortfolio((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      updateLocalCache({ portfolio: next });
-      return next;
-    });
-    recordLocalLog('PORTFOLIO_DELETE', id, 'Portfolio project removed');
-    addToast('Proyek portofolio dihapus', 'info');
-    broadcastDatabaseSync();
-
     try {
-      await fetch(`/api/portfolio/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: getAdminHeaders(false)
-      });
-      broadcastDatabaseSync();
-    } catch (err) {
-      console.error('Failed to delete portfolio on server:', err);
+      await deletePortfolioLive(id);
+      void logAuditLive('PORTFOLIO_DELETE', id, 'Proyek portofolio dihapus');
+      addToast('Proyek portofolio dihapus', 'info');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal menghapus portofolio.'), 'error');
+      throw error;
     }
   };
 
   // =========================================================================
-  // ADMIN COUPON OPERATIONS (Permanent Backend Storage)
+  // ADMIN COUPON OPERATIONS (Firebase Firestore Live)
   // =========================================================================
   const addCoupon = async (newCoupon: Coupon) => {
-    setCoupons((prev) => [newCoupon, ...prev.filter(c => c.code.toUpperCase() !== newCoupon.code.toUpperCase())]);
-    recordLocalLog('COUPON_ADD', newCoupon.code, `Discount: ${newCoupon.discountPercent ? `${newCoupon.discountPercent}%` : `Rp ${newCoupon.discountNominal}`}`);
-    addToast(`Kupon promo ${newCoupon.code} berhasil disimpan permanen!`, 'success');
-    broadcastDatabaseSync();
-
     try {
-      await fetch('/api/coupons', {
-        method: 'POST',
-        headers: getAdminHeaders(),
-        body: JSON.stringify(newCoupon)
-      });
-      broadcastDatabaseSync();
-    } catch (err) {
-      console.error('Failed to persist coupon to server:', err);
+      await upsertCouponLive(newCoupon);
+      void logAuditLive(
+        'COUPON_ADD',
+        newCoupon.code,
+        `Discount: ${newCoupon.discountPercent ? `${newCoupon.discountPercent}%` : `Rp ${newCoupon.discountNominal}`}`
+      );
+      addToast(`Kupon promo ${newCoupon.code} berhasil disimpan secara live!`, 'success');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal menyimpan kupon ke Firebase.'), 'error');
+      throw error;
     }
   };
 
   const deleteCoupon = async (code: string) => {
-    setCoupons((prev) => prev.filter((c) => c.code.toUpperCase() !== code.toUpperCase()));
-    recordLocalLog('COUPON_DELETE', code, 'Coupon removed');
-    addToast('Kupon promo dihapus', 'info');
-    broadcastDatabaseSync();
-
     try {
-      await fetch(`/api/coupons/${encodeURIComponent(code)}`, {
-        method: 'DELETE',
-        headers: getAdminHeaders(false)
-      });
-      broadcastDatabaseSync();
-    } catch (err) {
-      console.error('Failed to delete coupon on server:', err);
+      await deleteCouponLive(code);
+      void logAuditLive('COUPON_DELETE', code, 'Kupon dihapus');
+      addToast('Kupon promo dihapus', 'info');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal menghapus kupon.'), 'error');
+      throw error;
     }
   };
 
   const toggleCouponStatus = async (code: string) => {
-    setCoupons((prev) =>
-      prev.map((c) => {
-        if (c.code.toUpperCase() === code.toUpperCase()) {
-          recordLocalLog('COUPON_TOGGLE', code, `Set active: ${!c.isActive}`);
-          return { ...c, isActive: !c.isActive };
-        }
-        return c;
-      })
-    );
-    broadcastDatabaseSync();
-
+    const existing = coupons.find((c) => c.code.toUpperCase() === code.toUpperCase());
+    if (!existing) return;
+    const updated: Coupon = { ...existing, isActive: !existing.isActive };
     try {
-      await fetch(`/api/coupons/${encodeURIComponent(code)}/toggle`, {
-        method: 'PATCH',
-        headers: getAdminHeaders(false)
-      });
-      broadcastDatabaseSync();
-    } catch (err) {
-      console.error('Failed to toggle coupon on server:', err);
+      await upsertCouponLive(updated);
+      void logAuditLive('COUPON_TOGGLE', code, `Set active: ${updated.isActive}`);
+      addToast(`Status kupon ${code} diperbarui`, 'info');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal mengubah status kupon.'), 'error');
+      throw error;
     }
   };
 
   // =========================================================================
-  // ADMIN FOUNDER, SITE CONFIG & SETTINGS (Permanent Backend Storage)
+  // ADMIN FOUNDER, SITE CONFIG & SETTINGS (Firebase Firestore Live)
   // =========================================================================
   const updateFounderProfile = async (updates: Partial<FounderProfile>) => {
-    setFounder((prev) => {
-      const next: FounderProfile = {
-        ...prev,
-        ...updates,
-        socialLinks: {
-          ...(prev.socialLinks || {}),
-          ...(updates.socialLinks || {})
-        }
-      };
-      updateLocalCache({ founder: next });
-      return next;
-    });
-    recordLocalLog('FOUNDER_PROFILE_UPDATE', 'Founder', `Updated profile fields`);
-    addToast('Profil founder berhasil disimpan permanen ke server!', 'success');
-    broadcastDatabaseSync();
-
+    const merged: FounderProfile = {
+      ...founder,
+      ...updates,
+      socialLinks: {
+        ...(founder.socialLinks || {}),
+        ...(updates.socialLinks || {})
+      }
+    };
     try {
-      await fetch('/api/founder', {
-        method: 'PUT',
-        headers: getAdminHeaders(),
-        body: JSON.stringify(updates)
-      });
-      broadcastDatabaseSync();
-    } catch (err) {
-      console.error('Failed to save founder to server:', err);
+      await saveFounderLive(merged);
+      void logAuditLive('FOUNDER_PROFILE_UPDATE', 'Founder', 'Profil founder diperbarui');
+      addToast('Profil founder tersimpan & langsung tampil di website utama!', 'success');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal menyimpan profil founder.'), 'error');
+      throw error;
     }
   };
 
   const updateSiteConfig = async (updates: Partial<SiteComponentConfig>) => {
-    setSiteConfig((prev) => {
-      const next = { ...prev, ...updates };
-      updateLocalCache({ siteConfig: next });
-      return next;
-    });
-    recordLocalLog('SITE_CONFIG_UPDATE', 'Homepage Components', `Updated site component parameters`);
-    addToast('Komponen website berhasil diperbarui permanen!', 'success');
-    broadcastDatabaseSync();
-
+    const merged: SiteComponentConfig = { ...siteConfig, ...updates };
     try {
-      await fetch('/api/site-config', {
-        method: 'PUT',
-        headers: getAdminHeaders(),
-        body: JSON.stringify(updates)
-      });
-      broadcastDatabaseSync();
-    } catch (err) {
-      console.error('Failed to save site config to server:', err);
+      await saveSiteConfigLive(merged);
+      void logAuditLive('SITE_CONFIG_UPDATE', 'Homepage Components', 'Komponen beranda diperbarui');
+      addToast('Komponen website tersimpan & langsung live di halaman utama!', 'success');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal menyimpan komponen website.'), 'error');
+      throw error;
     }
   };
 
   const updateSettings = async (updates: Partial<StoreSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...updates };
-      updateLocalCache({ settings: next });
-      return next;
-    });
-    recordLocalLog('SETTINGS_UPDATE', 'Store Settings', `Updated store settings`);
-    addToast('Pengaturan toko berhasil disimpan secara permanen!', 'success');
-    broadcastDatabaseSync();
-
+    const merged: StoreSettings = { ...settings, ...updates };
     try {
-      await fetch('/api/settings', {
-        method: 'PUT',
-        headers: getAdminHeaders(),
-        body: JSON.stringify(updates)
-      });
-      broadcastDatabaseSync();
-    } catch (err) {
-      console.error('Failed to save settings to server:', err);
+      await saveSettingsLive(merged);
+      void logAuditLive('SETTINGS_UPDATE', 'Store Settings', 'Pengaturan toko diperbarui');
+      addToast('Pengaturan toko berhasil disimpan & aktif secara live!', 'success');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal menyimpan pengaturan toko.'), 'error');
+      throw error;
     }
   };
 
   // =========================================================================
-  // ADMIN FAQ OPERATIONS (Permanent Backend Storage)
+  // ADMIN FAQ OPERATIONS (Firebase Firestore Live)
   // =========================================================================
   const addFaq = async (faqData: Omit<FaqItem, 'id'>) => {
     const newFaq: FaqItem = {
       ...faqData,
       id: 'faq-' + Date.now()
     };
-    setFaqs((prev) => [...prev, newFaq]);
-    recordLocalLog('FAQ_ADD', newFaq.question, 'Added FAQ entry');
-    addToast('Pertanyaan FAQ berhasil disimpan permanen!', 'success');
-
     try {
-      await fetch('/api/faqs', {
-        method: 'POST',
-        headers: getAdminHeaders(),
-        body: JSON.stringify(newFaq)
-      });
-    } catch (err) {
-      console.error('Failed to save FAQ to server:', err);
+      await upsertFaqLive(newFaq);
+      void logAuditLive('FAQ_ADD', newFaq.question, 'FAQ ditambahkan');
+      addToast('Pertanyaan FAQ berhasil disimpan secara live!', 'success');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal menyimpan FAQ.'), 'error');
+      throw error;
     }
   };
 
   const updateFaq = async (id: string, updates: Partial<FaqItem>) => {
-    setFaqs((prev) => prev.map((f) => (f.id === id ? { ...f, ...updates } : f)));
-    recordLocalLog('FAQ_UPDATE', id, 'FAQ updated');
-    addToast('FAQ berhasil diperbarui & disimpan permanen', 'success');
-
+    const existing = faqs.find((f) => f.id === id);
+    if (!existing) return;
+    const merged: FaqItem = { ...existing, ...updates, id: existing.id };
     try {
-      await fetch(`/api/faqs/${encodeURIComponent(id)}`, {
-        method: 'PUT',
-        headers: getAdminHeaders(),
-        body: JSON.stringify(updates)
-      });
-    } catch (err) {
-      console.error('Failed to update FAQ on server:', err);
+      await upsertFaqLive(merged);
+      void logAuditLive('FAQ_UPDATE', id, 'FAQ diperbarui');
+      addToast('FAQ berhasil diperbarui secara live', 'success');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal memperbarui FAQ.'), 'error');
+      throw error;
     }
   };
 
   const deleteFaq = async (id: string) => {
-    setFaqs((prev) => prev.filter((f) => f.id !== id));
-    recordLocalLog('FAQ_DELETE', id, 'FAQ deleted');
-    addToast('FAQ dihapus', 'info');
-
     try {
-      await fetch(`/api/faqs/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: getAdminHeaders(false)
-      });
-    } catch (err) {
-      console.error('Failed to delete FAQ on server:', err);
+      await deleteFaqLive(id);
+      void logAuditLive('FAQ_DELETE', id, 'FAQ dihapus');
+      addToast('FAQ dihapus', 'info');
+    } catch (error) {
+      addToast(getFriendlyFirebaseErrorMessage(error, 'Gagal menghapus FAQ.'), 'error');
+      throw error;
     }
   };
 
@@ -1147,110 +1399,52 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         auditLogs
       }
     };
-    recordLocalLog('DB_EXPORT', 'All Tables', 'Full database snapshot exported');
+    void logAuditLive('DB_EXPORT', 'All Tables', 'Full database snapshot exported');
     return JSON.stringify(dump, null, 2);
   };
 
   const importDatabaseJson = async (jsonString: string): Promise<boolean> => {
     try {
       const parsed = JSON.parse(jsonString);
-      const db = parsed.database || parsed;
-
-      // Update server permanent storage
-      const res = await fetch('/api/data', {
-        method: 'PUT',
-        headers: getAdminHeaders(),
-        body: JSON.stringify(db)
-      });
-
-      if (res.ok) {
-        const result = await res.json();
-        if (result.success && result.data) {
-          const fresh = result.data;
-          if (fresh.products) setProducts(fresh.products);
-          if (fresh.orders) setOrders(fresh.orders);
-          if (fresh.coupons) setCoupons(fresh.coupons);
-          if (fresh.settings) setSettings(fresh.settings);
-          if (fresh.founder) setFounder(fresh.founder);
-          if (fresh.portfolio) setPortfolio(fresh.portfolio);
-          if (fresh.siteConfig) setSiteConfig(fresh.siteConfig);
-          if (fresh.faqs) setFaqs(fresh.faqs);
-          if (fresh.auditLogs) setAuditLogs(fresh.auditLogs);
-
-          addToast('Database berhasil diimpor & disimpan permanen ke backend!', 'success');
-          return true;
-        }
-      }
-
-      // If server unreachable, update local state
-      if (db.products && Array.isArray(db.products)) setProducts(db.products);
-      if (db.orders && Array.isArray(db.orders)) setOrders(db.orders);
-      if (db.coupons && Array.isArray(db.coupons)) setCoupons(db.coupons);
-      if (db.founder) setFounder(db.founder);
-      if (db.portfolio && Array.isArray(db.portfolio)) setPortfolio(db.portfolio);
-      if (db.siteConfig) setSiteConfig(db.siteConfig);
-      if (db.faqs && Array.isArray(db.faqs)) setFaqs(db.faqs);
-      if (db.settings) setSettings(db.settings);
-
-      addToast('Database berhasil dipulihkan!', 'success');
+      const rawDb = parsed.database || parsed;
+      await importFirestoreDatabase(rawDb);
+      void logAuditLive('DB_IMPORT', 'Firestore', 'Database JSON diimpor ke Firestore Live');
+      addToast('Database berhasil diimpor ke Firebase Live!', 'success');
       return true;
     } catch (e) {
       console.error(e);
-      addToast('Gagal mengimpor file database. Format JSON tidak valid.', 'error');
+      addToast(
+        getFriendlyFirebaseErrorMessage(e, 'Gagal mengimpor file database. Periksa format JSON & izin admin.'),
+        'error'
+      );
       return false;
     }
   };
 
   const resetDatabaseToDefaults = async () => {
     try {
-      const res = await fetch('/api/reset-defaults', {
-        method: 'POST',
-        headers: getAdminHeaders(false)
-      });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.data) {
-          const fresh = json.data;
-          setProducts(fresh.products);
-          setCoupons(fresh.coupons);
-          setSettings(fresh.settings);
-          setFounder(fresh.founder);
-          setPortfolio(fresh.portfolio);
-          setSiteConfig(fresh.siteConfig);
-          setFaqs(fresh.faqs);
-          setOrders(fresh.orders);
-          setAuditLogs(fresh.auditLogs);
-          addToast('Database server berhasil di-reset ke nilai default pabrik!', 'info');
-          return;
-        }
-      }
+      await resetFirestoreToDefaults();
+      void logAuditLive('DB_RESET', 'Factory Defaults', 'Database dipulihkan ke data pabrik');
+      addToast('Database Firebase Live berhasil di-reset ke data default!', 'info');
     } catch (err) {
-      console.error('Failed to reset on server:', err);
+      addToast(getFriendlyFirebaseErrorMessage(err, 'Gagal me-reset database Firebase.'), 'error');
     }
-
-    // Local fallback reset
-    setProducts(INITIAL_PRODUCTS);
-    setCoupons(INITIAL_COUPONS);
-    setSettings(DEFAULT_STORE_SETTINGS);
-    setFounder(FOUNDER_PROFILE);
-    setPortfolio(INITIAL_PORTFOLIO);
-    setSiteConfig(INITIAL_SITE_CONFIG);
-    setFaqs(INITIAL_FAQS.map((f, i) => ({ id: `faq-${i + 1}`, question: f.question, answer: f.answer })));
-    setOrders([]);
-    recordLocalLog('DB_RESET', 'Factory Defaults', 'Database restored to initial seed dataset');
-    addToast('Database berhasil di-reset ke data pabrik default!', 'info');
   };
 
-  const setProductsRaw = (p: Product[]) => setProducts(p);
-  const setOrdersRaw = (o: Order[]) => setOrders(o);
+  const setProductsRaw = () => {};
+  const setOrdersRaw = () => {};
 
   return (
     <StoreContext.Provider
       value={{
         currentView,
         setCurrentView,
-        adminToken,
-        setAdminToken,
+        authReady,
+        firebaseUser,
+        isAdminVerified,
+        isAuthLoading,
+        signInAdmin,
+        signOutAdmin,
         isInitialLoading,
         isSyncing,
         refreshDataFromServer,

@@ -1,0 +1,477 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Reusable Security Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'ma.azzahrahpas@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedEmail() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(arr, maxItems) {
+      return arr is list && arr.size() <= maxItems && (arr.size() == 0 || arr[0] is string);
+    }
+
+    // Entity Validators (Validation Blueprints)
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'slug', 'category', 'shortDescription', 'fullDescription',
+          'price', 'rating', 'soldCount', 'thumbnail', 'gallery', 'benefits',
+          'features', 'packageContent', 'specifications', 'deliveryMethod',
+          'downloadUrl', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'slug', 'category', 'badge', 'shortDescription', 'fullDescription',
+          'price', 'promoPrice', 'discountPercentage', 'rating', 'soldCount', 'thumbnail',
+          'gallery', 'benefits', 'features', 'packageContent', 'specifications',
+          'deliveryMethod', 'downloadUrl', 'demoUrl', 'status', 'seoTitle', 'seoDescription',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && isBoundedString(data.title, 1, 300)
+        && isBoundedString(data.slug, 1, 200)
+        && data.category in ['website', 'game-edukasi', 'canva', 'powerpoint']
+        && (!('badge' in data) || isBoundedString(data.badge, 0, 60))
+        && isBoundedString(data.shortDescription, 0, 1000)
+        && isBoundedString(data.fullDescription, 0, 20000)
+        && data.price is number && data.price >= 0
+        && (!('promoPrice' in data) || (data.promoPrice is number && data.promoPrice >= 0))
+        && (!('discountPercentage' in data) || (data.discountPercentage is number && data.discountPercentage >= 0))
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.soldCount is number && data.soldCount >= 0
+        && isBoundedString(data.thumbnail, 0, 450000)
+        && isBoundedStringList(data.gallery, 10)
+        && isBoundedStringList(data.benefits, 30)
+        && isBoundedStringList(data.features, 30)
+        && isBoundedStringList(data.packageContent, 30)
+        && data.specifications is map
+        && data.deliveryMethod in ['zip', 'pdf', 'link', 'canva', 'web']
+        && isBoundedString(data.downloadUrl, 0, 2000)
+        && (!('demoUrl' in data) || isBoundedString(data.demoUrl, 0, 2000))
+        && data.status in ['published', 'draft']
+        && (!('seoTitle' in data) || isBoundedString(data.seoTitle, 0, 300))
+        && (!('seoDescription' in data) || isBoundedString(data.seoDescription, 0, 600))
+        && isBoundedString(data.createdAt, 1, 64);
+    }
+
+    function isValidPortfolio(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'client', 'year', 'description',
+          'impact', 'techStack', 'image', 'featured'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'category', 'client', 'year', 'description',
+          'impact', 'techStack', 'image', 'liveUrl', 'repoUrl', 'featured'
+        ])
+        && isValidId(data.id)
+        && isBoundedString(data.title, 1, 300)
+        && data.category in ['Web App', 'Edu Game', 'Canva Design', 'Presentation', 'Bespoke']
+        && isBoundedString(data.client, 0, 200)
+        && isBoundedString(data.year, 0, 20)
+        && isBoundedString(data.description, 0, 5000)
+        && isBoundedString(data.impact, 0, 2000)
+        && isBoundedStringList(data.techStack, 25)
+        && isBoundedString(data.image, 0, 450000)
+        && (!('liveUrl' in data) || isBoundedString(data.liveUrl, 0, 2000))
+        && (!('repoUrl' in data) || isBoundedString(data.repoUrl, 0, 2000))
+        && data.featured is bool;
+    }
+
+    function isValidFaq(data) {
+      return data.keys().hasAll(['id', 'question', 'answer'])
+        && data.keys().hasOnly(['id', 'question', 'answer', 'category'])
+        && isValidId(data.id)
+        && isBoundedString(data.question, 1, 500)
+        && isBoundedString(data.answer, 1, 5000)
+        && (!('category' in data) || isBoundedString(data.category, 0, 100));
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['id', 'authorName', 'role', 'rating', 'comment', 'productName', 'date'])
+        && data.keys().hasOnly(['id', 'authorName', 'role', 'avatar', 'rating', 'comment', 'productName', 'date'])
+        && isValidId(data.id)
+        && isBoundedString(data.authorName, 1, 150)
+        && isBoundedString(data.role, 0, 150)
+        && (!('avatar' in data) || isBoundedString(data.avatar, 0, 450000))
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && isBoundedString(data.comment, 1, 2000)
+        && isBoundedString(data.productName, 0, 300)
+        && isBoundedString(data.date, 1, 64);
+    }
+
+    function isValidCoupon(data) {
+      return data.keys().hasAll(['code', 'minPurchase', 'isActive', 'validUntil', 'usageCount'])
+        && data.keys().hasOnly(['code', 'discountPercent', 'discountNominal', 'minPurchase', 'isActive', 'validUntil', 'usageCount'])
+        && isValidId(data.code)
+        && (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100))
+        && (!('discountNominal' in data) || (data.discountNominal is number && data.discountNominal >= 0))
+        && data.minPurchase is number && data.minPurchase >= 0
+        && data.isActive is bool
+        && isBoundedString(data.validUntil, 1, 64)
+        && data.usageCount is number && data.usageCount >= 0;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'id', 'orderNumber', 'customerName', 'customerEmail', 'customerWhatsapp',
+          'items', 'subtotal', 'discountAmount', 'totalAmount', 'paymentMethod',
+          'paymentStatus', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orderNumber', 'customerName', 'customerEmail', 'customerWhatsapp',
+          'notes', 'items', 'subtotal', 'discountAmount', 'couponCode', 'totalAmount',
+          'paymentMethod', 'paymentStatus', 'qrisData', 'vaNumber', 'createdAt',
+          'paidAt', 'verifiedAt', 'proofImageUrl', 'rejectionReason', 'adminNotes'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.orderNumber)
+        && isBoundedString(data.customerName, 1, 200)
+        && isBoundedString(data.customerEmail, 3, 200)
+        && isBoundedString(data.customerWhatsapp, 5, 40)
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 2000))
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0
+        && data.discountAmount is number && data.discountAmount >= 0
+        && (!('couponCode' in data) || isBoundedString(data.couponCode, 0, 64))
+        && data.totalAmount is number && data.totalAmount >= 0
+        && data.paymentMethod in ['qris', 'gopay', 'bca_va', 'bri_va', 'mandiri_va', 'transfer_bank']
+        && data.paymentStatus in [
+          'Menunggu Pembayaran', 'Menunggu Konfirmasi Admin',
+          'Pembayaran Terverifikasi', 'Selesai', 'Ditolak',
+          'pending', 'paid', 'failed', 'expired', 'cancelled'
+        ]
+        && (!('qrisData' in data) || data.qrisData is map)
+        && (!('vaNumber' in data) || isBoundedString(data.vaNumber, 0, 64))
+        && isBoundedString(data.createdAt, 1, 64)
+        && (!('paidAt' in data) || isBoundedString(data.paidAt, 0, 64))
+        && (!('verifiedAt' in data) || isBoundedString(data.verifiedAt, 0, 64))
+        && (!('proofImageUrl' in data) || isBoundedString(data.proofImageUrl, 0, 450000))
+        && (!('rejectionReason' in data) || isBoundedString(data.rejectionReason, 0, 1000))
+        && (!('adminNotes' in data) || isBoundedString(data.adminNotes, 0, 2000));
+    }
+
+    function isValidOrderStatusDoc(data) {
+      return data.keys().hasAll(['orderNumber', 'totalAmount', 'paymentMethod', 'paymentStatus', 'createdAt'])
+        && data.keys().hasOnly([
+          'orderNumber', 'totalAmount', 'paymentMethod', 'paymentStatus',
+          'createdAt', 'paidAt', 'verifiedAt', 'rejectionReason', 'adminNotes'
+        ])
+        && isValidId(data.orderNumber)
+        && data.totalAmount is number && data.totalAmount >= 0
+        && data.paymentMethod in ['qris', 'gopay', 'bca_va', 'bri_va', 'mandiri_va', 'transfer_bank']
+        && data.paymentStatus in [
+          'Menunggu Pembayaran', 'Menunggu Konfirmasi Admin',
+          'Pembayaran Terverifikasi', 'Selesai', 'Ditolak',
+          'pending', 'paid', 'failed', 'expired', 'cancelled'
+        ]
+        && isBoundedString(data.createdAt, 1, 64)
+        && (!('paidAt' in data) || isBoundedString(data.paidAt, 0, 64))
+        && (!('verifiedAt' in data) || isBoundedString(data.verifiedAt, 0, 64))
+        && (!('rejectionReason' in data) || isBoundedString(data.rejectionReason, 0, 1000))
+        && (!('adminNotes' in data) || isBoundedString(data.adminNotes, 0, 2000));
+    }
+
+    function isValidStoreSettings(data) {
+      return data.keys().hasAll(['storeName', 'tagline', 'whatsappNumber', 'supportEmail', 'isDemoPaymentMode'])
+        && data.keys().hasOnly([
+          'storeName', 'tagline', 'whatsappNumber', 'supportEmail', 'isDemoPaymentMode',
+          'midtransClientKey', 'midtransServerKeyConfigured', 'logoUrl', 'qrisImageUrl', 'bankAccounts'
+        ])
+        && isBoundedString(data.storeName, 1, 200)
+        && isBoundedString(data.tagline, 0, 400)
+        && isBoundedString(data.whatsappNumber, 0, 40)
+        && isBoundedString(data.supportEmail, 0, 200)
+        && data.isDemoPaymentMode is bool
+        && (!('midtransClientKey' in data) || isBoundedString(data.midtransClientKey, 0, 200))
+        && (!('midtransServerKeyConfigured' in data) || data.midtransServerKeyConfigured is bool)
+        && (!('logoUrl' in data) || isBoundedString(data.logoUrl, 0, 450000))
+        && (!('qrisImageUrl' in data) || isBoundedString(data.qrisImageUrl, 0, 450000))
+        && (!('bankAccounts' in data) || (data.bankAccounts is list && data.bankAccounts.size() <= 10 && (data.bankAccounts.size() == 0 || data.bankAccounts[0] is map)));
+    }
+
+    function isValidFounderProfile(data) {
+      return data.keys().hasAll([
+          'name', 'role', 'tagline', 'photo', 'bio',
+          'experienceYears', 'completedProjects', 'clientSatisfaction',
+          'skills', 'certifications', 'socialLinks'
+        ])
+        && data.keys().hasOnly([
+          'name', 'role', 'tagline', 'photo', 'bio',
+          'experienceYears', 'completedProjects', 'clientSatisfaction',
+          'skills', 'certifications', 'socialLinks'
+        ])
+        && isBoundedString(data.name, 1, 200)
+        && isBoundedString(data.role, 0, 200)
+        && isBoundedString(data.tagline, 0, 500)
+        && isBoundedString(data.photo, 0, 450000)
+        && isBoundedString(data.bio, 0, 10000)
+        && data.experienceYears is number && data.experienceYears >= 0
+        && data.completedProjects is number && data.completedProjects >= 0
+        && data.clientSatisfaction is number && data.clientSatisfaction >= 0 && data.clientSatisfaction <= 100
+        && isBoundedStringList(data.skills, 40)
+        && isBoundedStringList(data.certifications, 40)
+        && data.socialLinks is map;
+    }
+
+    function isValidSiteConfig(data) {
+      return data.keys().hasAll([
+          'heroTitle', 'heroHighlight', 'heroSubtitle', 'announcementBadge',
+          'primaryCtaText', 'secondaryCtaText', 'trustPoints', 'quickReplies'
+        ])
+        && data.keys().hasOnly([
+          'heroTitle', 'heroHighlight', 'heroSubtitle', 'announcementBadge',
+          'primaryCtaText', 'secondaryCtaText', 'heroImage', 'trustPoints', 'quickReplies'
+        ])
+        && isBoundedString(data.heroTitle, 0, 300)
+        && isBoundedString(data.heroHighlight, 0, 300)
+        && isBoundedString(data.heroSubtitle, 0, 1000)
+        && isBoundedString(data.announcementBadge, 0, 300)
+        && isBoundedString(data.primaryCtaText, 0, 120)
+        && isBoundedString(data.secondaryCtaText, 0, 120)
+        && (!('heroImage' in data) || isBoundedString(data.heroImage, 0, 450000))
+        && data.trustPoints is list && data.trustPoints.size() <= 12 && (data.trustPoints.size() == 0 || data.trustPoints[0] is map)
+        && data.quickReplies is list && data.quickReplies.size() <= 12 && (data.quickReplies.size() == 0 || data.quickReplies[0] is map);
+    }
+
+    function isValidStoreMeta(data) {
+      return data.keys().hasAll(['seeded', 'version', 'seededAt'])
+        && data.keys().hasOnly(['seeded', 'version', 'seededAt'])
+        && data.seeded is bool
+        && isBoundedString(data.version, 1, 32)
+        && isBoundedString(data.seededAt, 1, 64);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'timestamp', 'action', 'target', 'details'])
+        && data.keys().hasOnly(['id', 'timestamp', 'action', 'target', 'details'])
+        && isValidId(data.id)
+        && isBoundedString(data.timestamp, 1, 64)
+        && isBoundedString(data.action, 1, 120)
+        && isBoundedString(data.target, 0, 300)
+        && isBoundedString(data.details, 0, 1000);
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['email', 'role', 'createdAt'])
+        && isBoundedString(data.email, 3, 200)
+        && data.role == 'admin'
+        && isBoundedString(data.createdAt, 1, 64);
+    }
+
+    // Connection Health Probe
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Admin RBAC Allowlist
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isAdmin() || (isVerifiedEmail() && request.auth.uid == adminUid));
+      allow list: if isAdmin();
+      allow create, update: if isBootstrappedAdmin() && isValidId(adminUid) && isValidAdminUser(incoming());
+      allow delete: if isBootstrappedAdmin() && isValidId(adminUid);
+    }
+
+    // Storefront Singleton Documents
+    match /store/settings {
+      allow get: if true;
+      allow create: if isAdmin() && isValidStoreSettings(incoming());
+      allow update: if isAdmin() && isValidStoreSettings(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'storeName', 'tagline', 'whatsappNumber', 'supportEmail', 'isDemoPaymentMode',
+          'midtransClientKey', 'midtransServerKeyConfigured', 'logoUrl', 'qrisImageUrl', 'bankAccounts'
+        ]);
+      allow delete: if false;
+    }
+
+    match /store/founder {
+      allow get: if true;
+      allow create: if isAdmin() && isValidFounderProfile(incoming());
+      allow update: if isAdmin() && isValidFounderProfile(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'role', 'tagline', 'photo', 'bio',
+          'experienceYears', 'completedProjects', 'clientSatisfaction',
+          'skills', 'certifications', 'socialLinks'
+        ]);
+      allow delete: if false;
+    }
+
+    match /store/siteConfig {
+      allow get: if true;
+      allow create: if isAdmin() && isValidSiteConfig(incoming());
+      allow update: if isAdmin() && isValidSiteConfig(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'heroTitle', 'heroHighlight', 'heroSubtitle', 'announcementBadge',
+          'primaryCtaText', 'secondaryCtaText', 'heroImage', 'trustPoints', 'quickReplies'
+        ]);
+      allow delete: if false;
+    }
+
+    match /store/meta {
+      allow get: if true;
+      allow create, update: if isAdmin() && isValidStoreMeta(incoming());
+      allow delete: if false;
+    }
+
+    // Products Catalog
+    match /products/{productId} {
+      allow get: if isValidId(productId) && (existing().status == 'published' || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin();
+      allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && incoming().id == productId;
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'slug', 'category', 'badge', 'shortDescription', 'fullDescription',
+          'price', 'promoPrice', 'discountPercentage', 'rating', 'soldCount', 'thumbnail',
+          'gallery', 'benefits', 'features', 'packageContent', 'specifications',
+          'deliveryMethod', 'downloadUrl', 'demoUrl', 'status', 'seoTitle', 'seoDescription'
+        ]);
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // Portfolio Showcase (Public storefront data, zero PII)
+    match /portfolio/{projectId} {
+      allow get: if isValidId(projectId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(projectId) && isValidPortfolio(incoming()) && incoming().id == projectId;
+      allow update: if isAdmin() && isValidId(projectId) && isValidPortfolio(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'client', 'year', 'description',
+          'impact', 'techStack', 'image', 'liveUrl', 'repoUrl', 'featured'
+        ]);
+      allow delete: if isAdmin() && isValidId(projectId);
+    }
+
+    // FAQ Entries (Public storefront data, zero PII)
+    match /faqs/{faqId} {
+      allow get: if isValidId(faqId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(faqId) && isValidFaq(incoming()) && incoming().id == faqId;
+      allow update: if isAdmin() && isValidId(faqId) && isValidFaq(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['question', 'answer', 'category']);
+      allow delete: if isAdmin() && isValidId(faqId);
+    }
+
+    // Testimonials / Reviews (Public storefront data, zero PII)
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(reviewId) && isValidReview(incoming()) && incoming().id == reviewId;
+      allow update: if isAdmin() && isValidId(reviewId) && isValidReview(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'authorName', 'role', 'avatar', 'rating', 'comment', 'productName', 'date'
+        ]);
+      allow delete: if isAdmin() && isValidId(reviewId);
+    }
+
+    // Coupons
+    match /coupons/{couponCode} {
+      allow get: if isValidId(couponCode) && (resource == null || existing().isActive == true || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(couponCode) && isValidCoupon(incoming()) && incoming().code == couponCode;
+      allow update: if isAdmin() && isValidId(couponCode) && isValidCoupon(incoming())
+        && incoming().code == existing().code
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'discountPercent', 'discountNominal', 'minPurchase', 'isActive', 'validUntil', 'usageCount'
+        ]);
+      allow delete: if isAdmin() && isValidId(couponCode);
+    }
+
+    // Orders (PII Isolated to Admin Reads)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(orderId) && isValidOrder(incoming())
+        && incoming().id == orderId
+        && incoming().paymentStatus == 'Menunggu Pembayaran';
+      allow update: if isValidId(orderId) && isValidOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().orderNumber == existing().orderNumber
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'paymentStatus', 'paidAt', 'verifiedAt', 'proofImageUrl', 'rejectionReason', 'adminNotes'
+          ])) ||
+          (existing().paymentStatus == 'Menunggu Pembayaran'
+            && incoming().paymentStatus == 'Menunggu Konfirmasi Admin'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'paymentStatus', 'proofImageUrl', 'adminNotes'
+            ]))
+        );
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // Public Non-PII Order Status Mirror (keyed by orderNumber)
+    match /order_status/{orderNumber} {
+      allow get: if isValidId(orderNumber);
+      allow list: if isAdmin();
+      allow create: if isValidId(orderNumber) && isValidOrderStatusDoc(incoming())
+        && incoming().orderNumber == orderNumber
+        && incoming().paymentStatus == 'Menunggu Pembayaran';
+      allow update: if isValidId(orderNumber) && isValidOrderStatusDoc(incoming())
+        && incoming().orderNumber == existing().orderNumber
+        && incoming().totalAmount == existing().totalAmount
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'paymentStatus', 'paidAt', 'verifiedAt', 'rejectionReason', 'adminNotes'
+          ])) ||
+          (existing().paymentStatus == 'Menunggu Pembayaran'
+            && incoming().paymentStatus == 'Menunggu Konfirmasi Admin'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'paymentStatus', 'adminNotes'
+            ]))
+        );
+      allow delete: if isAdmin() && isValidId(orderNumber);
+    }
+
+    // Admin Audit Logs
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId) && isValidAuditLog(incoming()) && incoming().id == logId;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+  }
+}

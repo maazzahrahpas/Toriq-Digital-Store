@@ -26,13 +26,22 @@ interface ImageUploadFieldProps {
   required?: boolean;
 }
 
-// Helper to resize and compress image using HTML5 Canvas
-const compressImageFile = (file: File, maxDimension = 1200, quality = 0.85): Promise<string> => {
+const MAX_FIRESTORE_DATA_URI_LENGTH = 420000;
+
+// Helper to resize and compress image using HTML5 Canvas so it stays within Firestore 450KB field limits
+const compressImageFile = (file: File, maxDimension = 850, quality = 0.76): Promise<string> => {
   return new Promise((resolve, reject) => {
-    // If it's SVG, just read as data URL without canvas
+    // If it's SVG, read as data URL and verify size limit
     if (file.type === 'image/svg+xml') {
       const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
+      reader.onload = () => {
+        const res = reader.result as string;
+        if (res.length > MAX_FIRESTORE_DATA_URI_LENGTH) {
+          reject(new Error('File SVG terlalu besar untuk database live (maks. ~300KB). Gunakan SVG lebih ringkas atau Tautan URL.'));
+          return;
+        }
+        resolve(res);
+      };
       reader.onerror = reject;
       reader.readAsDataURL(file);
       return;
@@ -59,14 +68,30 @@ const compressImageFile = (file: File, maxDimension = 1200, quality = 0.85): Pro
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(reader.result as string);
+          reject(new Error('Browser tidak mendukung kompresi gambar Canvas.'));
           return;
         }
 
         ctx.drawImage(img, 0, 0, width, height);
-        // Convert to webp or jpeg
-        const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-        const compressedDataUrl = canvas.toDataURL(outputType, quality);
+        const preferredType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        let compressedDataUrl = canvas.toDataURL(preferredType, quality);
+
+        // If PNG is too large for Firestore, fall back to compressed JPEG
+        if (compressedDataUrl.length > 350000) {
+          compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
+        }
+        if (compressedDataUrl.length > MAX_FIRESTORE_DATA_URI_LENGTH) {
+          compressedDataUrl = canvas.toDataURL('image/jpeg', 0.6);
+        }
+        if (compressedDataUrl.length > MAX_FIRESTORE_DATA_URI_LENGTH) {
+          reject(
+            new Error(
+              'Ukuran gambar setelah kompresi melebihi batas 420KB untuk database live. Gunakan gambar lebih kecil atau Tautan URL.'
+            )
+          );
+          return;
+        }
+
         resolve(compressedDataUrl);
       };
       img.onerror = () => reject(new Error('Gagal memuat berkas gambar.'));
@@ -139,10 +164,14 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
   };
 
   const handleUrlApply = () => {
-    if (urlInput.trim()) {
-      onChange(urlInput.trim());
-      setUploadError(null);
+    const trimmed = urlInput.trim();
+    if (!trimmed) return;
+    if (!/^(https?:\/\/|\/images\/)/i.test(trimmed)) {
+      setUploadError('Tautan URL harus diawali https://, http://, atau /images/.');
+      return;
     }
+    onChange(trimmed);
+    setUploadError(null);
   };
 
   const handleClear = () => {

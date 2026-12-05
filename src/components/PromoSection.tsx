@@ -43,11 +43,15 @@ export const PromoSection: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
-  const handleCopyVoucher = (code: string) => {
+  const handleCopyVoucher = async (code: string) => {
     navigator.clipboard.writeText(code);
     setCopiedCode(code);
-    applyCoupon(code);
-    addToast(`Kode kupon "${code}" berhasil disalin & diterapkan ke keranjang!`, 'success');
+    const res = await applyCoupon(code);
+    if (res.success) {
+      addToast(`Kode kupon "${code}" berhasil disalin & diterapkan ke keranjang!`, 'success');
+    } else {
+      addToast(`Kode kupon "${code}" berhasil disalin! ${res.message}`, 'info');
+    }
     setTimeout(() => setCopiedCode(null), 3000);
   };
 
@@ -57,32 +61,38 @@ export const PromoSection: React.FC = () => {
   const webProduct = products.find((p) => p.category === 'website');
   const pptProduct = products.find((p) => p.category === 'powerpoint');
 
-  const handleAddBundleEducator = () => {
+  const handleAddBundleEducator = async () => {
     let addedCount = 0;
+    let bundleTotal = 0;
     if (canvaProduct) {
       addToCart(canvaProduct, false);
+      bundleTotal += canvaProduct.promoPrice ?? canvaProduct.price;
       addedCount++;
     }
     if (gameProduct) {
       addToCart(gameProduct, false);
+      bundleTotal += gameProduct.promoPrice ?? gameProduct.price;
       addedCount++;
     }
-    applyCoupon('GURUJUARA');
+    await applyCoupon('GURUJUARA', bundleTotal);
     addToast(`Paket Pendidik Kreatif (${addedCount} produk) berhasil masuk ke keranjang dengan diskon kupon!`, 'success');
     setIsCartOpen(true);
   };
 
-  const handleAddBundleBusiness = () => {
+  const handleAddBundleBusiness = async () => {
     let addedCount = 0;
+    let bundleTotal = 0;
     if (webProduct) {
       addToCart(webProduct, false);
+      bundleTotal += webProduct.promoPrice ?? webProduct.price;
       addedCount++;
     }
     if (pptProduct) {
       addToCart(pptProduct, false);
+      bundleTotal += pptProduct.promoPrice ?? pptProduct.price;
       addedCount++;
     }
-    applyCoupon('TORIQHEMAT15');
+    await applyCoupon('TORIQHEMAT15', bundleTotal);
     addToast(`Paket Digital Pro (${addedCount} produk) berhasil masuk ke keranjang dengan diskon 15%!`, 'success');
     setIsCartOpen(true);
   };

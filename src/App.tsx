@@ -22,6 +22,7 @@ import { FloatingWhatsApp } from './components/FloatingWhatsApp';
 import { ToastContainer } from './components/ToastContainer';
 import { AdminPage } from './pages/AdminPage';
 import { PaymentConfirmationPage } from './pages/PaymentConfirmationPage';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Loader2, Database, ShieldCheck } from 'lucide-react';
 
 function AppContent() {
@@ -142,8 +143,10 @@ function AppContent() {
 
 export default function App() {
   return (
-    <StoreProvider>
-      <AppContent />
-    </StoreProvider>
+    <ErrorBoundary>
+      <StoreProvider>
+        <AppContent />
+      </StoreProvider>
+    </ErrorBoundary>
   );
 }

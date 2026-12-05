@@ -25,12 +25,12 @@ export const CartDrawer: React.FC = () => {
 
   if (!isCartOpen) return null;
 
-  const handleApplyCoupon = (e: React.FormEvent) => {
+  const handleApplyCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!couponInput.trim()) return;
 
     setCouponError('');
-    const res = applyCoupon(couponInput);
+    const res = await applyCoupon(couponInput);
     if (!res.success) {
       setCouponError(res.message);
     } else {
@@ -39,9 +39,9 @@ export const CartDrawer: React.FC = () => {
     }
   };
 
-  const handleApplyQuickCoupon = (code: string) => {
+  const handleApplyQuickCoupon = async (code: string) => {
     setCouponError('');
-    const res = applyCoupon(code);
+    const res = await applyCoupon(code);
     if (!res.success) {
       setCouponError(res.message);
     } else {

@@ -42,6 +42,7 @@ export const PaymentConfirmationPage: React.FC<PaymentConfirmationPageProps> = (
   const { 
     currentOrder, 
     setCurrentView, 
+    isAdminVerified,
     updateOrderStatus, 
     submitPaymentConfirmation, 
     fetchOrderById, 
@@ -57,7 +58,7 @@ export const PaymentConfirmationPage: React.FC<PaymentConfirmationPageProps> = (
   const [proofPreview, setProofPreview] = useState<string | null>(null);
   const [senderBankNote, setSenderBankNote] = useState('');
   const [isSubmittingProof, setIsSubmittingProof] = useState(false);
-  const showDemoToolbar = true;
+  const showDemoToolbar = isAdminVerified;
   const [rejectReasonInput, setRejectReasonInput] = useState('Dana belum masuk ke mutasi rekening setelah 24 jam');
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
 
@@ -158,17 +159,51 @@ export const PaymentConfirmationPage: React.FC<PaymentConfirmationPageProps> = (
 
   const handleProofFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 8 * 1024 * 1024) {
-        addToast('Ukuran foto terlalu besar. Maksimal 8MB.', 'error');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        setProofPreview(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      addToast('Berkas bukti harus berupa gambar (JPG, PNG, WEBP).', 'error');
+      return;
     }
+    if (file.size > 8 * 1024 * 1024) {
+      addToast('Ukuran foto terlalu besar. Maksimal 8MB.', 'error');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDimension = 850;
+        let { width, height } = img;
+        if (width > maxDimension || height > maxDimension) {
+          if (width > height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, width, height);
+        let compressed = canvas.toDataURL('image/jpeg', 0.72);
+        if (compressed.length > 420000) {
+          compressed = canvas.toDataURL('image/jpeg', 0.54);
+        }
+        if (compressed.length > 420000) {
+          addToast('Ukuran foto bukti terlalu besar setelah kompresi. Gunakan foto lain.', 'error');
+          return;
+        }
+        setProofPreview(compressed);
+      };
+      img.onerror = () => addToast('Gagal memproses file gambar bukti.', 'error');
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSubmitProof = async (e: React.FormEvent) => {
@@ -557,7 +592,7 @@ export const PaymentConfirmationPage: React.FC<PaymentConfirmationPageProps> = (
           </div>
 
           {/* When verified, mark as finished button */}
-          {isVerified && (
+          {isVerified && isAdminVerified && normalizedStatus === 'Pembayaran Terverifikasi' && (
             <div className="pt-2 flex justify-end">
               <button
                 onClick={() => {
