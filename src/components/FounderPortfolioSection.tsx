@@ -34,7 +34,7 @@ export const FounderPortfolioSection: React.FC = () => {
 
   const filteredPortfolio = activeFilter === 'All'
     ? portfolio
-    : portfolio.filter((p) => p.category === activeFilter);
+    : portfolio.filter((p) => (p.category || '').toLowerCase() === activeFilter.toLowerCase());
 
   const customOrderWa = buildWhatsAppLink(
     settings.whatsappNumber,
@@ -129,7 +129,7 @@ export const FounderPortfolioSection: React.FC = () => {
                   <MessageCircle className="w-4 h-4" />
                   <span>Diskusi Proyek Kustom</span>
                 </a>
-                {founder.socialLinks.linkedin && (
+                {founder?.socialLinks?.linkedin && (
                   <a
                     href={founder.socialLinks.linkedin}
                     target="_blank"
@@ -140,7 +140,7 @@ export const FounderPortfolioSection: React.FC = () => {
                     <Linkedin className="w-4 h-4" />
                   </a>
                 )}
-                {founder.socialLinks.github && (
+                {founder?.socialLinks?.github && (
                   <a
                     href={founder.socialLinks.github}
                     target="_blank"
@@ -149,6 +149,17 @@ export const FounderPortfolioSection: React.FC = () => {
                     title="GitHub Profil"
                   >
                     <Github className="w-4 h-4" />
+                  </a>
+                )}
+                {founder?.socialLinks?.instagram && (
+                  <a
+                    href={founder.socialLinks.instagram}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="p-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white rounded-xl transition-colors"
+                    title="Instagram Profil"
+                  >
+                    <Instagram className="w-4 h-4" />
                   </a>
                 )}
               </div>
@@ -173,7 +184,7 @@ export const FounderPortfolioSection: React.FC = () => {
                   <span>Keahlian & Domain Rekayasa Teknis</span>
                 </h4>
                 <div className="flex flex-wrap gap-2">
-                  {founder.skills.map((skill, idx) => (
+                  {(founder?.skills || []).map((skill, idx) => (
                     <span
                       key={idx}
                       className="px-3 py-1.5 bg-neutral-800/90 text-neutral-200 border border-neutral-700/80 rounded-xl text-xs font-medium"
@@ -191,7 +202,7 @@ export const FounderPortfolioSection: React.FC = () => {
                   <span>Sertifikasi & Kualifikasi Resmi</span>
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-neutral-300">
-                  {founder.certifications.map((cert, idx) => (
+                  {(founder?.certifications || []).map((cert, idx) => (
                     <div key={idx} className="flex items-start gap-2 bg-neutral-800/40 p-2.5 rounded-xl border border-neutral-700/50">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                       <span>{cert}</span>

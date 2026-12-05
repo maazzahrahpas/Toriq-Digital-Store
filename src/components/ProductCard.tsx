@@ -1,5 +1,5 @@
-import React from 'react';
-import { Star, ShoppingBag, Eye, Check } from 'lucide-react';
+import React, { useState } from 'react';
+import { Star, ShoppingBag, Eye, Check, ArrowRight } from 'lucide-react';
 import { Product } from '../types';
 import { formatIDR } from '../lib/utils';
 import { useStore } from '../context/StoreContext';
@@ -9,7 +9,8 @@ interface ProductCardProps {
 }
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
-  const { setSelectedProduct, addToCart, cart, setIsCheckoutOpen } = useStore();
+  const { setSelectedProduct, addToCart, cart, setIsCheckoutOpen, addToast } = useStore();
+  const [justAdded, setJustAdded] = useState(false);
 
   const isAlreadyInCart = cart.some((item) => item.product.id === product.id);
   const effectivePrice = product.promoPrice ?? product.price;
@@ -25,6 +26,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const handleAddToCart = (e: React.MouseEvent) => {
     e.stopPropagation();
     addToCart(product, true);
+    setJustAdded(true);
+    setTimeout(() => setJustAdded(false), 1200);
   };
 
   const getCategoryLabel = (category: string) => {
@@ -40,7 +43,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   return (
     <div
       onClick={() => setSelectedProduct(product)}
-      className="group bg-white rounded-2xl border border-neutral-200/80 hover:border-neutral-300 hover:shadow-xl transition-all duration-300 flex flex-col justify-between overflow-hidden cursor-pointer"
+      className="group bg-white rounded-2xl border border-neutral-200/90 hover:border-neutral-300 hover:shadow-xl transition-all duration-300 flex flex-col justify-between overflow-hidden cursor-pointer hover:-translate-y-1"
     >
       <div>
         {/* Product Image Frame */}
@@ -74,7 +77,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                 e.stopPropagation();
                 setSelectedProduct(product);
               }}
-              className="p-2.5 bg-white text-neutral-800 hover:text-emerald-700 rounded-xl shadow-md transform translate-y-2 group-hover:translate-y-0 transition-all"
+              className="p-2.5 bg-white text-neutral-800 hover:text-emerald-700 rounded-xl shadow-md transform translate-y-2 group-hover:translate-y-0 transition-all cursor-pointer"
               title="Lihat Detail Produk"
               aria-label="Lihat Detail Produk"
             >
@@ -82,15 +85,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             </button>
             <button
               onClick={handleAddToCart}
-              className={`p-2.5 rounded-xl shadow-md transform translate-y-2 group-hover:translate-y-0 transition-all ${
-                isAlreadyInCart 
+              className={`p-2.5 rounded-xl shadow-md transform translate-y-2 group-hover:translate-y-0 transition-all cursor-pointer ${
+                isAlreadyInCart || justAdded
                   ? 'bg-emerald-600 text-white' 
                   : 'bg-white text-neutral-800 hover:text-emerald-700'
               }`}
               title={isAlreadyInCart ? 'Sudah di Keranjang' : 'Tambah ke Keranjang'}
               aria-label="Tambah ke Keranjang"
             >
-              {isAlreadyInCart ? <Check className="w-4 h-4" /> : <ShoppingBag className="w-4 h-4" />}
+              {isAlreadyInCart || justAdded ? <Check className="w-4 h-4" /> : <ShoppingBag className="w-4 h-4" />}
             </button>
           </div>
         </div>
@@ -104,9 +107,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             </span>
             <div className="flex items-center gap-1 font-mono text-neutral-700 text-xs">
               <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
-              <span>{product.rating}</span>
+              <span className="font-bold">{product.rating}</span>
               <span className="text-neutral-300">·</span>
-              <span className="text-neutral-400 text-[11px]">{product.soldCount} terjual</span>
+              <span className="text-neutral-400 text-[11px] tabular-nums">{product.soldCount} terjual</span>
             </div>
           </div>
 
@@ -125,20 +128,20 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
       {/* Footer Area: Price & Action Buttons */}
       <div className="p-5 pt-0 border-t border-neutral-100 mt-auto">
         <div className="pt-3 mb-4">
-          <div className="text-[11px] text-neutral-400 font-medium">Harga Produk</div>
+          <div className="text-[11px] text-neutral-400 font-medium">Harga Resmi Siap Pakai</div>
           <div className="flex items-baseline gap-2">
-            <span className="font-extrabold text-neutral-900 text-lg font-mono tracking-tight">
+            <span className="font-extrabold text-neutral-900 text-lg font-mono tracking-tight tabular-nums">
               {formatIDR(effectivePrice)}
             </span>
             {product.promoPrice && (
-              <span className="text-xs text-neutral-400 line-through font-mono">
+              <span className="text-xs text-neutral-400 line-through font-mono tabular-nums">
                 {formatIDR(product.price)}
               </span>
             )}
           </div>
         </div>
 
-        {/* Two Action Buttons */}
+        {/* Two Action Buttons: Lihat Detail & Beli Sekarang */}
         <div className="grid grid-cols-2 gap-2">
           <button
             onClick={(e) => {
@@ -147,11 +150,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             }}
             className="py-2.5 px-3 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer"
           >
-            <span>Detail</span>
+            <span>Lihat Detail</span>
           </button>
           <button
             onClick={handleBuyNow}
-            className="py-2.5 px-3 bg-neutral-900 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer shadow-2xs"
+            className="py-2.5 px-3 bg-neutral-900 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer shadow-2xs hover:shadow-xs"
           >
             <span>Beli Sekarang</span>
           </button>

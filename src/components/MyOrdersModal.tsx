@@ -8,10 +8,13 @@ import {
   AlertCircle, 
   Download, 
   ExternalLink,
-  ArrowRight
+  ArrowRight,
+  ShieldCheck,
+  Lock,
+  MessageCircle
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { formatIDR } from '../lib/utils';
+import { formatIDR, normalizeOrderStatus, getOrderStatusBadgeInfo } from '../lib/utils';
 import { Order } from '../types';
 
 export const MyOrdersModal: React.FC = () => {
@@ -19,8 +22,7 @@ export const MyOrdersModal: React.FC = () => {
     isMyOrdersOpen, 
     setIsMyOrdersOpen, 
     orders, 
-    setCurrentOrder, 
-    setPaymentModalState,
+    openPaymentConfirmation,
     addToast 
   } = useStore();
 
@@ -44,16 +46,9 @@ export const MyOrdersModal: React.FC = () => {
     setHasSearched(true);
   };
 
-  const handleOpenPayment = (order: Order) => {
-    setCurrentOrder(order);
+  const handleOpenConfirmation = (order: Order) => {
     setIsMyOrdersOpen(false);
-    setPaymentModalState('processing');
-  };
-
-  const handleOpenSuccess = (order: Order) => {
-    setCurrentOrder(order);
-    setIsMyOrdersOpen(false);
-    setPaymentModalState('success');
+    openPaymentConfirmation(order);
   };
 
   return (
@@ -71,14 +66,14 @@ export const MyOrdersModal: React.FC = () => {
                 Lacak Pesanan Saya
               </h2>
               <p className="text-[11px] text-neutral-500">
-                Akses ulang file unduhan dan cek status pesanan Anda
+                Akses status verifikasi pembayaran dan unduhan produk digital Anda
               </p>
             </div>
           </div>
 
           <button
             onClick={() => setIsMyOrdersOpen(false)}
-            className="p-1.5 rounded-full text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors"
+            className="p-1.5 rounded-full text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer"
             aria-label="Tutup"
           >
             <X className="w-5 h-5" />
@@ -91,7 +86,7 @@ export const MyOrdersModal: React.FC = () => {
           {/* Search Box */}
           <form onSubmit={handleSearch} className="space-y-2">
             <label className="block text-xs font-semibold text-neutral-700">
-              Cari Berdasarkan Email atau Nomor Pesanan:
+              Cari Berdasarkan Email, WhatsApp, atau Nomor Pesanan:
             </label>
             <div className="flex gap-2">
               <div className="relative flex-1">
@@ -112,7 +107,7 @@ export const MyOrdersModal: React.FC = () => {
               </button>
             </div>
             <p className="text-[11px] text-neutral-400">
-              Tidak perlu kata sandi. Cukup masukkan email yang Anda gunakan saat checkout.
+              Tidak perlu kata sandi. Cukup masukkan email atau WhatsApp yang Anda gunakan saat checkout.
             </p>
           </form>
 
@@ -123,7 +118,7 @@ export const MyOrdersModal: React.FC = () => {
               {query && (
                 <button
                   onClick={() => setQuery('')}
-                  className="text-emerald-700 hover:text-emerald-900 font-semibold"
+                  className="text-emerald-700 hover:text-emerald-900 font-semibold cursor-pointer"
                 >
                   Tampilkan Semua
                 </button>
@@ -143,8 +138,9 @@ export const MyOrdersModal: React.FC = () => {
             ) : (
               <div className="space-y-3">
                 {filteredOrders.map((order) => {
-                  const isPaid = order.paymentStatus === 'paid';
-                  const isPending = order.paymentStatus === 'pending';
+                  const normalized = normalizeOrderStatus(order.paymentStatus);
+                  const badgeInfo = getOrderStatusBadgeInfo(order.paymentStatus);
+                  const isVerified = normalized === 'Pembayaran Terverifikasi' || normalized === 'Selesai';
 
                   return (
                     <div
@@ -167,15 +163,9 @@ export const MyOrdersModal: React.FC = () => {
                         </div>
 
                         <span
-                          className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                            isPaid
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : isPending
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-rose-100 text-rose-800'
-                          }`}
+                          className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded-md border ${badgeInfo.colorClass}`}
                         >
-                          {isPaid ? 'LUNAS (PAID)' : isPending ? 'MENUNGGU PEMBAYARAN' : 'GAGAL / BATAL'}
+                          {badgeInfo.label.toUpperCase()}
                         </span>
                       </div>
 
@@ -183,8 +173,13 @@ export const MyOrdersModal: React.FC = () => {
                       <div className="space-y-1.5 pl-1">
                         {order.items.map((item, idx) => (
                           <div key={idx} className="flex items-center justify-between text-xs">
-                            <span className="text-neutral-700 truncate max-w-xs sm:max-w-sm">
-                              • {item.productTitle}
+                            <span className="text-neutral-700 truncate max-w-xs sm:max-w-sm flex items-center gap-1.5">
+                              {isVerified ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              ) : (
+                                <Lock className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                              )}
+                              <span>{item.productTitle}</span>
                             </span>
                             <span className="font-mono text-neutral-500 text-[11px]">
                               {formatIDR(item.price)}
@@ -194,7 +189,7 @@ export const MyOrdersModal: React.FC = () => {
                       </div>
 
                       {/* Footer Actions */}
-                      <div className="pt-2 border-t border-neutral-200/80 flex items-center justify-between text-xs">
+                      <div className="pt-2 border-t border-neutral-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
                         <div>
                           <span className="text-neutral-500 text-[11px]">Total Tagihan: </span>
                           <span className="font-mono font-bold text-neutral-900">
@@ -202,30 +197,24 @@ export const MyOrdersModal: React.FC = () => {
                           </span>
                         </div>
 
-                        {isPaid ? (
+                        <div className="flex items-center gap-2">
                           <button
-                            onClick={() => handleOpenSuccess(order)}
+                            onClick={() => handleOpenConfirmation(order)}
                             className="py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
                           >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Unduh File Produk</span>
+                            {isVerified ? (
+                              <>
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Akses & Unduh Produk</span>
+                              </>
+                            ) : (
+                              <>
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>Konfirmasi Pembayaran</span>
+                              </>
+                            )}
                           </button>
-                        ) : isPending ? (
-                          <button
-                            onClick={() => handleOpenPayment(order)}
-                            className="py-1.5 px-3 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                          >
-                            <Clock className="w-3.5 h-3.5" />
-                            <span>Selesaikan Pembayaran</span>
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => handleOpenPayment(order)}
-                            className="py-1.5 px-3 bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg text-xs font-semibold transition-colors"
-                          >
-                            <span>Coba Lagi</span>
-                          </button>
-                        )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -239,3 +228,4 @@ export const MyOrdersModal: React.FC = () => {
     </div>
   );
 };
+

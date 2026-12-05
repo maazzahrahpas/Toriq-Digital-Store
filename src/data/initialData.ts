@@ -429,7 +429,29 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   supportEmail: 'toriqdigitalstore@gmail.com',
   isDemoPaymentMode: true,
   logoUrl: '',
-  qrisImageUrl: ''
+  qrisImageUrl: '',
+  bankAccounts: [
+    {
+      bankName: 'BCA (Bank Central Asia)',
+      accountNumber: '8831293819',
+      accountHolder: 'Toriq Al-Fathir'
+    },
+    {
+      bankName: 'Bank Mandiri',
+      accountNumber: '1370019283912',
+      accountHolder: 'Toriq Al-Fathir'
+    },
+    {
+      bankName: 'BRI (Bank Rakyat Indonesia)',
+      accountNumber: '020601002938194',
+      accountHolder: 'Toriq Al-Fathir'
+    },
+    {
+      bankName: 'GoPay / OVO / Dana',
+      accountNumber: '081234567890',
+      accountHolder: 'Toriq Al-Fathir (Toriq Digital)'
+    }
+  ]
 };
 
 export const FOUNDER_PROFILE: FounderProfile = {

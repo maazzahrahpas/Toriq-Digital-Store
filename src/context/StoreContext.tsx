@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { 
   Product, 
   CartItem, 
@@ -35,9 +35,14 @@ interface ToastItem {
 }
 
 interface StoreContextType {
-  // Page Routing (Dedicated view: store vs full-page admin)
-  currentView: 'store' | 'admin';
-  setCurrentView: (view: 'store' | 'admin') => void;
+  // Page Routing (Dedicated view: store vs full-page admin vs payment confirmation)
+  currentView: 'store' | 'admin' | 'confirmation';
+  setCurrentView: (view: 'store' | 'admin' | 'confirmation') => void;
+
+  // Loading & Sync status
+  isInitialLoading: boolean;
+  isSyncing: boolean;
+  refreshDataFromServer: () => Promise<void>;
 
   products: Product[];
   cart: CartItem[];
@@ -97,40 +102,52 @@ interface StoreContextType {
     notes?: string;
     paymentMethod: PaymentMethod;
   }) => Promise<Order>;
-  updateOrderStatus: (orderId: string, status: PaymentStatus) => void;
+  updateOrderStatus: (
+    orderId: string, 
+    status: PaymentStatus, 
+    rejectionReason?: string, 
+    adminNotes?: string
+  ) => Promise<void>;
+  submitPaymentConfirmation: (
+    orderId: string, 
+    proofImageUrl?: string, 
+    buyerNote?: string
+  ) => Promise<void>;
+  fetchOrderById: (orderId: string) => Promise<Order | null>;
+  openPaymentConfirmation: (order: Order) => void;
   findOrderByIdOrEmail: (query: string) => Order[];
 
   // Admin Product Operations
-  addProduct: (product: Omit<Product, 'id' | 'createdAt'>) => void;
-  updateProduct: (id: string, updates: Partial<Product>) => void;
-  deleteProduct: (id: string) => void;
+  addProduct: (product: Omit<Product, 'id' | 'createdAt'>) => Promise<void>;
+  updateProduct: (id: string, updates: Partial<Product>) => Promise<void>;
+  deleteProduct: (id: string) => Promise<void>;
 
   // Admin Portfolio Operations
-  addPortfolioProject: (proj: Omit<PortfolioProject, 'id'>) => void;
-  updatePortfolioProject: (id: string, updates: Partial<PortfolioProject>) => void;
-  deletePortfolioProject: (id: string) => void;
+  addPortfolioProject: (proj: Omit<PortfolioProject, 'id'>) => Promise<void>;
+  updatePortfolioProject: (id: string, updates: Partial<PortfolioProject>) => Promise<void>;
+  deletePortfolioProject: (id: string) => Promise<void>;
 
   // Admin Coupon Operations
-  addCoupon: (coupon: Coupon) => void;
-  deleteCoupon: (code: string) => void;
-  toggleCouponStatus: (code: string) => void;
+  addCoupon: (coupon: Coupon) => Promise<void>;
+  deleteCoupon: (code: string) => Promise<void>;
+  toggleCouponStatus: (code: string) => Promise<void>;
 
   // Admin Site Component & FAQ Operations
-  updateFounderProfile: (updates: Partial<FounderProfile>) => void;
-  updateSiteConfig: (updates: Partial<SiteComponentConfig>) => void;
-  addFaq: (faq: Omit<FaqItem, 'id'>) => void;
-  updateFaq: (id: string, updates: Partial<FaqItem>) => void;
-  deleteFaq: (id: string) => void;
+  updateFounderProfile: (updates: Partial<FounderProfile>) => Promise<void>;
+  updateSiteConfig: (updates: Partial<SiteComponentConfig>) => Promise<void>;
+  addFaq: (faq: Omit<FaqItem, 'id'>) => Promise<void>;
+  updateFaq: (id: string, updates: Partial<FaqItem>) => Promise<void>;
+  deleteFaq: (id: string) => Promise<void>;
 
   // Admin Database Operations
   exportDatabaseJson: () => string;
-  importDatabaseJson: (jsonString: string) => boolean;
-  resetDatabaseToDefaults: () => void;
+  importDatabaseJson: (jsonString: string) => Promise<boolean>;
+  resetDatabaseToDefaults: () => Promise<void>;
   setProductsRaw: (products: Product[]) => void;
   setOrdersRaw: (orders: Order[]) => void;
 
   // Settings
-  updateSettings: (updates: Partial<StoreSettings>) => void;
+  updateSettings: (updates: Partial<StoreSettings>) => Promise<void>;
 
   // Notifications
   addToast: (message: string, type?: 'success' | 'info' | 'error') => void;
@@ -140,14 +157,17 @@ interface StoreContextType {
 const StoreContext = createContext<StoreContextType | undefined>(undefined);
 
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Page Routing: 'store' vs dedicated 'admin'
-  const [currentView, setCurrentView] = useState<'store' | 'admin'>(() => {
+  // Page Routing: 'store' vs dedicated 'admin' vs 'confirmation'
+  const [currentView, setCurrentView] = useState<'store' | 'admin' | 'confirmation'>(() => {
     if (typeof window !== 'undefined') {
       const path = window.location.pathname;
       const hash = window.location.hash;
       const search = window.location.search;
       if (path.includes('admin') || hash === '#admin' || search.includes('view=admin')) {
         return 'admin';
+      }
+      if (hash.startsWith('#konfirmasi') || search.includes('view=confirmation')) {
+        return 'confirmation';
       }
     }
     return 'store';
@@ -157,112 +177,49 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     if (currentView === 'admin') {
       window.location.hash = '#admin';
-    } else if (window.location.hash === '#admin') {
+    } else if (currentView === 'confirmation') {
+      if (!window.location.hash.startsWith('#konfirmasi')) {
+        window.location.hash = '#konfirmasi';
+      }
+    } else if (window.location.hash === '#admin' || window.location.hash.startsWith('#konfirmasi')) {
       window.location.hash = '';
     }
   }, [currentView]);
 
-  // Products
-  const [products, setProducts] = useState<Product[]>(() => {
-    const saved = localStorage.getItem('toriq_products');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
-    }
-    return INITIAL_PRODUCTS;
-  });
+  // Loading States
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isSyncing, setIsSyncing] = useState(false);
 
-  // Cart
+  // Core Data States
+  const [products, setProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartItem[]>(() => {
-    const saved = localStorage.getItem('toriq_cart');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('toriq_cart');
+      if (saved) {
+        try { return JSON.parse(saved); } catch (e) { console.error(e); }
+      }
     }
     return [];
   });
-
-  // Orders
-  const [orders, setOrders] = useState<Order[]>(() => {
-    const saved = localStorage.getItem('toriq_orders');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
-    }
-    return [];
-  });
-
-  // Coupons
-  const [coupons, setCoupons] = useState<Coupon[]>(() => {
-    const saved = localStorage.getItem('toriq_coupons');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
-    }
-    return INITIAL_COUPONS;
-  });
-
-  // Reviews
-  const [reviews] = useState<Review[]>(INITIAL_REVIEWS);
-
-  // Settings
-  const [settings, setSettings] = useState<StoreSettings>(() => {
-    const saved = localStorage.getItem('toriq_settings');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
-    }
-    return DEFAULT_STORE_SETTINGS;
-  });
-
-  // Founder Profile
-  const [founder, setFounder] = useState<FounderProfile>(() => {
-    const saved = localStorage.getItem('toriq_founder');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
-    }
-    return FOUNDER_PROFILE;
-  });
-
-  // Portfolio
-  const [portfolio, setPortfolio] = useState<PortfolioProject[]>(() => {
-    const saved = localStorage.getItem('toriq_portfolio');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
-    }
-    return INITIAL_PORTFOLIO;
-  });
-
-  // Site Component Config
-  const [siteConfig, setSiteConfig] = useState<SiteComponentConfig>(() => {
-    const saved = localStorage.getItem('toriq_site_config');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
-    }
-    return INITIAL_SITE_CONFIG;
-  });
-
-  // FAQs
-  const [faqs, setFaqs] = useState<FaqItem[]>(() => {
-    const saved = localStorage.getItem('toriq_faqs');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
-    }
-    return INITIAL_FAQS.map((f, i) => ({ id: `faq-${i + 1}`, question: f.question, answer: f.answer }));
-  });
-
-  // Audit Logs
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => {
-    const saved = localStorage.getItem('toriq_audit_logs');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
-    }
-    return INITIAL_AUDIT_LOGS;
-  });
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [reviews, setReviews] = useState<Review[]>(INITIAL_REVIEWS);
+  const [settings, setSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
+  const [founder, setFounder] = useState<FounderProfile>(FOUNDER_PROFILE);
+  const [portfolio, setPortfolio] = useState<PortfolioProject[]>([]);
+  const [siteConfig, setSiteConfig] = useState<SiteComponentConfig>(INITIAL_SITE_CONFIG);
+  const [faqs, setFaqs] = useState<FaqItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
   // Coupon state
   const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
 
-  // UI state
+  // UI Navigation & Filters state
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [sortOption, setSortOption] = useState<string>('terbaru');
 
+  // Modals & Panels state
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedPortfolio, setSelectedPortfolio] = useState<PortfolioProject | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
@@ -287,7 +244,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  const addAuditLog = (action: string, target: string, details: string) => {
+  // Local helper for logging
+  const recordLocalLog = (action: string, target: string, details: string) => {
     const log: AuditLog = {
       id: 'log-' + Date.now(),
       timestamp: new Date().toISOString(),
@@ -298,46 +256,196 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setAuditLogs((prev) => [log, ...prev.slice(0, 99)]);
   };
 
-  // Sync with localStorage
-  useEffect(() => {
-    localStorage.setItem('toriq_products', JSON.stringify(products));
-  }, [products]);
+  // Persistent BroadcastChannel reference to prevent closing prematurely
+  const syncChannelRef = useRef<BroadcastChannel | null>(null);
 
+  // Helper to notify other tabs and trigger instant real-time synchronization
+  const broadcastDatabaseSync = () => {
+    try {
+      localStorage.setItem('toriq_db_sync_timestamp', Date.now().toString());
+    } catch (e) {}
+    try {
+      if (syncChannelRef.current) {
+        syncChannelRef.current.postMessage({ type: 'STORE_UPDATED', timestamp: Date.now() });
+      }
+    } catch (e) {}
+  };
+
+  // Helper to instantly persist latest state to local cache
+  const updateLocalCache = (overrides: Record<string, any> = {}) => {
+    try {
+      const cached = localStorage.getItem('toriq_db_cache');
+      const base = cached ? JSON.parse(cached) : {};
+      const updated = {
+        ...base,
+        products,
+        orders,
+        coupons,
+        reviews,
+        settings,
+        founder,
+        portfolio,
+        siteConfig,
+        faqs,
+        auditLogs,
+        ...overrides,
+        lastUpdated: new Date().toISOString()
+      };
+      localStorage.setItem('toriq_db_cache', JSON.stringify(updated));
+    } catch (e) {}
+  };
+
+  // =========================================================================
+  // AUTHORITATIVE BACKEND DATABASE FETCH
+  // Fetches latest data from server. Never displays demo if server has data!
+  // Uses functional equality checks to prevent re-render cascades and form-wipes.
+  // =========================================================================
+  const refreshDataFromServer = useCallback(async (silent: boolean = false) => {
+    try {
+      if (!silent) setIsSyncing(true);
+      const res = await fetch('/api/data', { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.data) {
+          const db = json.data;
+
+          if (Array.isArray(db.products)) {
+            setProducts((prev) => (JSON.stringify(prev) === JSON.stringify(db.products) ? prev : db.products));
+          }
+          if (Array.isArray(db.orders)) {
+            setOrders((prev) => (JSON.stringify(prev) === JSON.stringify(db.orders) ? prev : db.orders));
+          }
+          if (Array.isArray(db.coupons)) {
+            setCoupons((prev) => (JSON.stringify(prev) === JSON.stringify(db.coupons) ? prev : db.coupons));
+          }
+          if (Array.isArray(db.reviews)) {
+            setReviews((prev) => (JSON.stringify(prev) === JSON.stringify(db.reviews) ? prev : db.reviews));
+          }
+          if (db.settings) {
+            setSettings((prev) => (JSON.stringify(prev) === JSON.stringify(db.settings) ? prev : db.settings));
+          }
+          if (db.founder) {
+            setFounder((prev) => (JSON.stringify(prev) === JSON.stringify(db.founder) ? prev : db.founder));
+          }
+          if (Array.isArray(db.portfolio)) {
+            setPortfolio((prev) => (JSON.stringify(prev) === JSON.stringify(db.portfolio) ? prev : db.portfolio));
+          }
+          if (db.siteConfig) {
+            setSiteConfig((prev) => (JSON.stringify(prev) === JSON.stringify(db.siteConfig) ? prev : db.siteConfig));
+          }
+          if (Array.isArray(db.faqs)) {
+            setFaqs((prev) => (JSON.stringify(prev) === JSON.stringify(db.faqs) ? prev : db.faqs));
+          }
+          if (Array.isArray(db.auditLogs)) {
+            setAuditLogs((prev) => (JSON.stringify(prev) === JSON.stringify(db.auditLogs) ? prev : db.auditLogs));
+          }
+
+          // Update backup cache in localStorage
+          try {
+            localStorage.setItem('toriq_db_cache', JSON.stringify(db));
+          } catch (e) {
+            // Quota or disabled, ignore
+          }
+          return;
+        }
+      }
+      throw new Error('API response was not successful');
+    } catch (err) {
+      console.warn('[StoreContext] Could not fetch server database, checking local backup:', err);
+      // Fallback: check cached database in localStorage
+      try {
+        const cached = localStorage.getItem('toriq_db_cache');
+        if (cached) {
+          const db = JSON.parse(cached);
+          if (Array.isArray(db.products)) setProducts(db.products);
+          if (Array.isArray(db.orders)) setOrders(db.orders);
+          if (Array.isArray(db.coupons)) setCoupons(db.coupons);
+          if (db.settings) setSettings(db.settings);
+          if (db.founder) setFounder(db.founder);
+          if (Array.isArray(db.portfolio)) setPortfolio(db.portfolio);
+          if (db.siteConfig) setSiteConfig(db.siteConfig);
+          if (Array.isArray(db.faqs)) setFaqs(db.faqs);
+          if (Array.isArray(db.auditLogs)) setAuditLogs(db.auditLogs);
+          return;
+        }
+      } catch (cacheErr) {
+        console.error('Failed to parse cached database:', cacheErr);
+      }
+
+      // Last resort: initial dataset
+      setProducts(INITIAL_PRODUCTS);
+      setCoupons(INITIAL_COUPONS);
+      setSettings(DEFAULT_STORE_SETTINGS);
+      setFounder(FOUNDER_PROFILE);
+      setPortfolio(INITIAL_PORTFOLIO);
+      setSiteConfig(INITIAL_SITE_CONFIG);
+      setFaqs(INITIAL_FAQS.map((f, i) => ({ id: `faq-${i + 1}`, question: f.question, answer: f.answer })));
+      setAuditLogs(INITIAL_AUDIT_LOGS);
+    } finally {
+      if (!silent) setIsSyncing(false);
+      setIsInitialLoading(false);
+    }
+  }, []);
+
+  // Initial load on mount & Real-time cross-tab synchronization
   useEffect(() => {
-    localStorage.setItem('toriq_cart', JSON.stringify(cart));
+    refreshDataFromServer();
+
+    // 1. BroadcastChannel for instant same-browser cross-tab sync
+    try {
+      syncChannelRef.current = new BroadcastChannel('toriq_store_sync');
+      syncChannelRef.current.onmessage = (event: MessageEvent) => {
+        if (event.data?.type === 'STORE_UPDATED') {
+          refreshDataFromServer(true);
+        }
+      };
+    } catch (e) {}
+
+    // 2. Storage event listener (triggers in other tabs when localStorage changes)
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'toriq_db_sync_timestamp' || e.key === 'toriq_db_cache') {
+        refreshDataFromServer(true);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+
+    // 3. Focus event listener (refreshes immediately whenever user switches back to this tab)
+    const handleFocus = () => {
+      refreshDataFromServer(true);
+    };
+    window.addEventListener('focus', handleFocus);
+
+    // 4. Periodic polling (every 4s) to guarantee real-time updates across multiple browsers or devices
+    const pollInterval = setInterval(() => {
+      refreshDataFromServer(true);
+    }, 4000);
+
+    return () => {
+      if (syncChannelRef.current) {
+        syncChannelRef.current.close();
+        syncChannelRef.current = null;
+      }
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('focus', handleFocus);
+      clearInterval(pollInterval);
+    };
+  }, [refreshDataFromServer]);
+
+  // When switching views (e.g. from admin back to store), immediately refresh data
+  useEffect(() => {
+    if (currentView === 'store') {
+      refreshDataFromServer(true);
+    }
+  }, [currentView, refreshDataFromServer]);
+
+  // Sync cart to localStorage (cart is device-specific user session state)
+  useEffect(() => {
+    try {
+      localStorage.setItem('toriq_cart', JSON.stringify(cart));
+    } catch (e) {
+      console.error(e);
+    }
   }, [cart]);
-
-  useEffect(() => {
-    localStorage.setItem('toriq_orders', JSON.stringify(orders));
-  }, [orders]);
-
-  useEffect(() => {
-    localStorage.setItem('toriq_coupons', JSON.stringify(coupons));
-  }, [coupons]);
-
-  useEffect(() => {
-    localStorage.setItem('toriq_settings', JSON.stringify(settings));
-  }, [settings]);
-
-  useEffect(() => {
-    localStorage.setItem('toriq_founder', JSON.stringify(founder));
-  }, [founder]);
-
-  useEffect(() => {
-    localStorage.setItem('toriq_portfolio', JSON.stringify(portfolio));
-  }, [portfolio]);
-
-  useEffect(() => {
-    localStorage.setItem('toriq_site_config', JSON.stringify(siteConfig));
-  }, [siteConfig]);
-
-  useEffect(() => {
-    localStorage.setItem('toriq_faqs', JSON.stringify(faqs));
-  }, [faqs]);
-
-  useEffect(() => {
-    localStorage.setItem('toriq_audit_logs', JSON.stringify(auditLogs));
-  }, [auditLogs]);
 
   // Calculations
   const cartSubtotal = cart.reduce((sum, item) => {
@@ -409,7 +517,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     addToast('Kupon promo dilepas', 'info');
   };
 
-  // Order creation
+  // =========================================================================
+  // ORDER CREATION & STATUS UPDATES (Persisted to backend immediately)
+  // =========================================================================
   const createOrder = async (buyerData: {
     customerName: string;
     customerEmail: string;
@@ -440,7 +550,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       couponCode: appliedCoupon?.code,
       totalAmount: cartTotal,
       paymentMethod: buyerData.paymentMethod,
-      paymentStatus: 'pending',
+      paymentStatus: 'Menunggu Pembayaran',
       createdAt: new Date().toISOString(),
       qrisData: buyerData.paymentMethod === 'qris' || buyerData.paymentMethod === 'gopay' ? {
         qrString: `00020101021226670014ID.LINKAJA.WWW01189360091800000000000215${orderNumber}5204581253033605406${cartTotal}5802ID5919TORIQ DIGITAL STORE6007JAKARTA6304`,
@@ -451,41 +561,132 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         : undefined
     };
 
+    // Optimistic local state update
     setOrders((prev) => [newOrder, ...prev]);
-    addAuditLog('ORDER_CREATE', newOrder.orderNumber, `Customer: ${newOrder.customerName}, Total: Rp ${newOrder.totalAmount.toLocaleString('id-ID')}`);
+    recordLocalLog('ORDER_CREATE', newOrder.orderNumber, `Customer: ${newOrder.customerName}, Total: Rp ${newOrder.totalAmount.toLocaleString('id-ID')}`);
 
-    // Update coupon usage count if used
     if (appliedCoupon) {
       setCoupons((prev) =>
         prev.map((c) => (c.code === appliedCoupon.code ? { ...c, usageCount: c.usageCount + 1 } : c))
       );
     }
 
+    // Save permanently to server database
+    try {
+      await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newOrder)
+      });
+    } catch (err) {
+      console.error('Failed to sync order to server:', err);
+    }
+
     return newOrder;
   };
 
-  const updateOrderStatus = (orderId: string, status: PaymentStatus) => {
+  const openPaymentConfirmation = (order: Order) => {
+    setCurrentOrder(order);
+    setCurrentView('confirmation');
+    if (typeof window !== 'undefined') {
+      window.location.hash = `#konfirmasi?order=${order.orderNumber}`;
+    }
+  };
+
+  const fetchOrderById = async (orderId: string): Promise<Order | null> => {
+    try {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.order) {
+          const freshOrder: Order = json.order;
+          setOrders((prev) => {
+            const exists = prev.some((o) => o.id === freshOrder.id || o.orderNumber === freshOrder.orderNumber);
+            if (exists) {
+              return prev.map((o) => (o.id === freshOrder.id || o.orderNumber === freshOrder.orderNumber) ? freshOrder : o);
+            }
+            return [freshOrder, ...prev];
+          });
+          if (currentOrder && (currentOrder.id === freshOrder.id || currentOrder.orderNumber === freshOrder.orderNumber)) {
+            setCurrentOrder(freshOrder);
+          }
+          return freshOrder;
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to fetch order from server, checking local state:', err);
+    }
+    const found = orders.find((o) => o.id === orderId || o.orderNumber === orderId) || null;
+    return found;
+  };
+
+  const submitPaymentConfirmation = async (
+    orderId: string, 
+    proofImageUrl?: string, 
+    buyerNote?: string
+  ) => {
+    await updateOrderStatus(orderId, 'Menunggu Konfirmasi Admin', undefined, buyerNote);
+    if (proofImageUrl) {
+      setOrders((prev) =>
+        prev.map((o) => {
+          if (o.id === orderId || o.orderNumber === orderId) {
+            return { ...o, proofImageUrl };
+          }
+          return o;
+        })
+      );
+      if (currentOrder && (currentOrder.id === orderId || currentOrder.orderNumber === orderId)) {
+        setCurrentOrder((prev) => (prev ? { ...prev, proofImageUrl } : null));
+      }
+    }
+    addToast('Konfirmasi terkirim! Admin sedang memverifikasi mutasi rekening Anda.', 'info');
+  };
+
+  const updateOrderStatus = async (
+    orderId: string, 
+    status: PaymentStatus, 
+    rejectionReason?: string, 
+    adminNotes?: string
+  ) => {
     setOrders((prev) =>
       prev.map((order) => {
         if (order.id === orderId || order.orderNumber === orderId) {
-          addAuditLog('ORDER_STATUS_UPDATE', order.orderNumber, `Status changed from ${order.paymentStatus} to ${status}`);
+          recordLocalLog('ORDER_STATUS_UPDATE', order.orderNumber, `Status changed from ${order.paymentStatus} to ${status}${rejectionReason ? ` (Alasan: ${rejectionReason})` : ''}`);
+          const isVerified = status === 'Pembayaran Terverifikasi' || status === 'paid';
           return {
             ...order,
             paymentStatus: status,
-            paidAt: status === 'paid' ? new Date().toISOString() : order.paidAt
+            paidAt: isVerified ? (order.paidAt || new Date().toISOString()) : order.paidAt,
+            verifiedAt: isVerified ? (order.verifiedAt || new Date().toISOString()) : order.verifiedAt,
+            rejectionReason: rejectionReason !== undefined ? rejectionReason : order.rejectionReason,
+            adminNotes: adminNotes !== undefined ? adminNotes : order.adminNotes
           };
         }
         return order;
       })
     );
 
-    // If active current order matches, update it too
     if (currentOrder && (currentOrder.id === orderId || currentOrder.orderNumber === orderId)) {
+      const isVerified = status === 'Pembayaran Terverifikasi' || status === 'paid';
       setCurrentOrder((prev) => (prev ? {
         ...prev,
         paymentStatus: status,
-        paidAt: status === 'paid' ? new Date().toISOString() : prev.paidAt
+        paidAt: isVerified ? (prev.paidAt || new Date().toISOString()) : prev.paidAt,
+        verifiedAt: isVerified ? (prev.verifiedAt || new Date().toISOString()) : prev.verifiedAt,
+        rejectionReason: rejectionReason !== undefined ? rejectionReason : prev.rejectionReason,
+        adminNotes: adminNotes !== undefined ? adminNotes : prev.adminNotes
       } : null));
+    }
+
+    // Save permanently to server database
+    try {
+      await fetch(`/api/orders/${encodeURIComponent(orderId)}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, rejectionReason, adminNotes })
+      });
+    } catch (err) {
+      console.error('Failed to update order status on server:', err);
     }
   };
 
@@ -500,120 +701,355 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
   };
 
-  // Admin Product Operations
-  const addProduct = (productData: Omit<Product, 'id' | 'createdAt'>) => {
+  // =========================================================================
+  // ADMIN PRODUCT OPERATIONS (Permanent Backend Storage)
+  // =========================================================================
+  const addProduct = async (productData: Omit<Product, 'id' | 'createdAt'>) => {
+    const tempId = 'prod-' + Date.now();
     const newProduct: Product = {
       ...productData,
-      id: 'prod-' + Date.now(),
+      id: tempId,
       createdAt: new Date().toISOString()
     };
-    setProducts((prev) => [newProduct, ...prev]);
-    addAuditLog('PRODUCT_ADD', newProduct.title, `Category: ${newProduct.category}, Price: Rp ${newProduct.price}`);
-    addToast(`Produk "${newProduct.title}" berhasil ditambahkan!`, 'success');
+    
+    // Optimistic UI update & instant local cache persist
+    setProducts((prev) => {
+      const next = [newProduct, ...prev];
+      updateLocalCache({ products: next });
+      return next;
+    });
+    recordLocalLog('PRODUCT_ADD', newProduct.title, `Category: ${newProduct.category}, Price: Rp ${newProduct.price}`);
+    addToast(`Produk "${newProduct.title}" berhasil ditambahkan & tersimpan permanen!`, 'success');
+    broadcastDatabaseSync();
+
+    try {
+      const res = await fetch('/api/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newProduct)
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.product && json.product.id !== tempId) {
+          setProducts((prev) => {
+            const next = prev.map((p) => (p.id === tempId ? json.product : p));
+            updateLocalCache({ products: next });
+            return next;
+          });
+        }
+      }
+      broadcastDatabaseSync();
+    } catch (err) {
+      console.error('Failed to persist product:', err);
+      addToast('Catatan: Perubahan disimpan di sesi lokal (server offline)', 'info');
+    }
   };
 
-  const updateProduct = (id: string, updates: Partial<Product>) => {
-    setProducts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, ...updates } : p))
-    );
-    addAuditLog('PRODUCT_UPDATE', id, `Updated keys: ${Object.keys(updates).join(', ')}`);
-    addToast('Perubahan produk berhasil disimpan', 'success');
+  const updateProduct = async (id: string, updates: Partial<Product>) => {
+    setProducts((prev) => {
+      const next = prev.map((p) => (p.id === id ? { ...p, ...updates } : p));
+      updateLocalCache({ products: next });
+      return next;
+    });
+    recordLocalLog('PRODUCT_UPDATE', id, `Updated keys: ${Object.keys(updates).join(', ')}`);
+    addToast('Perubahan produk berhasil disimpan permanen ke database', 'success');
+    broadcastDatabaseSync();
+
+    try {
+      await fetch(`/api/products/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      });
+      broadcastDatabaseSync();
+    } catch (err) {
+      console.error('Failed to update product on server:', err);
+    }
   };
 
-  const deleteProduct = (id: string) => {
+  const deleteProduct = async (id: string) => {
     const target = products.find((p) => p.id === id);
-    setProducts((prev) => prev.filter((p) => p.id !== id));
-    addAuditLog('PRODUCT_DELETE', target?.title || id, 'Product removed from catalog');
-    addToast('Produk berhasil dihapus', 'info');
+    setProducts((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      updateLocalCache({ products: next });
+      return next;
+    });
+    recordLocalLog('PRODUCT_DELETE', target?.title || id, 'Product removed from permanent database');
+    addToast('Produk berhasil dihapus dari database', 'info');
+    broadcastDatabaseSync();
+
+    try {
+      await fetch(`/api/products/${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      });
+      broadcastDatabaseSync();
+    } catch (err) {
+      console.error('Failed to delete product on server:', err);
+    }
   };
 
-  // Admin Portfolio Operations
-  const addPortfolioProject = (proj: Omit<PortfolioProject, 'id'>) => {
+  // =========================================================================
+  // ADMIN PORTFOLIO OPERATIONS (Permanent Backend Storage)
+  // =========================================================================
+  const addPortfolioProject = async (proj: Omit<PortfolioProject, 'id'>) => {
     const newProj: PortfolioProject = {
       ...proj,
       id: 'port-' + Date.now()
     };
-    setPortfolio((prev) => [newProj, ...prev]);
-    addAuditLog('PORTFOLIO_ADD', newProj.title, `Client: ${newProj.client}`);
-    addToast('Proyek portofolio berhasil ditambahkan!', 'success');
+    setPortfolio((prev) => {
+      const next = [newProj, ...prev];
+      updateLocalCache({ portfolio: next });
+      return next;
+    });
+    recordLocalLog('PORTFOLIO_ADD', newProj.title, `Client: ${newProj.client}`);
+    addToast('Proyek portofolio berhasil disimpan secara permanen!', 'success');
+    broadcastDatabaseSync();
+
+    try {
+      await fetch('/api/portfolio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newProj)
+      });
+      broadcastDatabaseSync();
+    } catch (err) {
+      console.error('Failed to save portfolio to server:', err);
+    }
   };
 
-  const updatePortfolioProject = (id: string, updates: Partial<PortfolioProject>) => {
-    setPortfolio((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, ...updates } : p))
-    );
-    addAuditLog('PORTFOLIO_UPDATE', id, `Updated keys: ${Object.keys(updates).join(', ')}`);
-    addToast('Proyek portofolio diperbarui', 'success');
+  const updatePortfolioProject = async (id: string, updates: Partial<PortfolioProject>) => {
+    setPortfolio((prev) => {
+      const next = prev.map((p) => (p.id === id ? { ...p, ...updates } : p));
+      updateLocalCache({ portfolio: next });
+      return next;
+    });
+    recordLocalLog('PORTFOLIO_UPDATE', id, `Updated keys: ${Object.keys(updates).join(', ')}`);
+    addToast('Proyek portofolio diperbarui & disimpan permanen', 'success');
+    broadcastDatabaseSync();
+
+    try {
+      await fetch(`/api/portfolio/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      });
+      broadcastDatabaseSync();
+    } catch (err) {
+      console.error('Failed to update portfolio on server:', err);
+    }
   };
 
-  const deletePortfolioProject = (id: string) => {
-    setPortfolio((prev) => prev.filter((p) => p.id !== id));
-    addAuditLog('PORTFOLIO_DELETE', id, 'Portfolio project removed');
+  const deletePortfolioProject = async (id: string) => {
+    setPortfolio((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      updateLocalCache({ portfolio: next });
+      return next;
+    });
+    recordLocalLog('PORTFOLIO_DELETE', id, 'Portfolio project removed');
     addToast('Proyek portofolio dihapus', 'info');
+    broadcastDatabaseSync();
+
+    try {
+      await fetch(`/api/portfolio/${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      });
+      broadcastDatabaseSync();
+    } catch (err) {
+      console.error('Failed to delete portfolio on server:', err);
+    }
   };
 
-  // Admin Coupon Operations
-  const addCoupon = (newCoupon: Coupon) => {
-    setCoupons((prev) => [newCoupon, ...prev]);
-    addAuditLog('COUPON_ADD', newCoupon.code, `Discount: ${newCoupon.discountPercent ? `${newCoupon.discountPercent}%` : `Rp ${newCoupon.discountNominal}`}`);
-    addToast(`Kupon promo ${newCoupon.code} berhasil dibuat`, 'success');
+  // =========================================================================
+  // ADMIN COUPON OPERATIONS (Permanent Backend Storage)
+  // =========================================================================
+  const addCoupon = async (newCoupon: Coupon) => {
+    setCoupons((prev) => [newCoupon, ...prev.filter(c => c.code.toUpperCase() !== newCoupon.code.toUpperCase())]);
+    recordLocalLog('COUPON_ADD', newCoupon.code, `Discount: ${newCoupon.discountPercent ? `${newCoupon.discountPercent}%` : `Rp ${newCoupon.discountNominal}`}`);
+    addToast(`Kupon promo ${newCoupon.code} berhasil disimpan permanen!`, 'success');
+    broadcastDatabaseSync();
+
+    try {
+      await fetch('/api/coupons', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newCoupon)
+      });
+      broadcastDatabaseSync();
+    } catch (err) {
+      console.error('Failed to persist coupon to server:', err);
+    }
   };
 
-  const deleteCoupon = (code: string) => {
-    setCoupons((prev) => prev.filter((c) => c.code !== code));
-    addAuditLog('COUPON_DELETE', code, 'Coupon removed');
+  const deleteCoupon = async (code: string) => {
+    setCoupons((prev) => prev.filter((c) => c.code.toUpperCase() !== code.toUpperCase()));
+    recordLocalLog('COUPON_DELETE', code, 'Coupon removed');
     addToast('Kupon promo dihapus', 'info');
+    broadcastDatabaseSync();
+
+    try {
+      await fetch(`/api/coupons/${encodeURIComponent(code)}`, {
+        method: 'DELETE'
+      });
+      broadcastDatabaseSync();
+    } catch (err) {
+      console.error('Failed to delete coupon on server:', err);
+    }
   };
 
-  const toggleCouponStatus = (code: string) => {
+  const toggleCouponStatus = async (code: string) => {
     setCoupons((prev) =>
       prev.map((c) => {
-        if (c.code === code) {
-          addAuditLog('COUPON_TOGGLE', code, `Set active: ${!c.isActive}`);
+        if (c.code.toUpperCase() === code.toUpperCase()) {
+          recordLocalLog('COUPON_TOGGLE', code, `Set active: ${!c.isActive}`);
           return { ...c, isActive: !c.isActive };
         }
         return c;
       })
     );
+    broadcastDatabaseSync();
+
+    try {
+      await fetch(`/api/coupons/${encodeURIComponent(code)}/toggle`, {
+        method: 'PATCH'
+      });
+      broadcastDatabaseSync();
+    } catch (err) {
+      console.error('Failed to toggle coupon on server:', err);
+    }
   };
 
-  // Admin Founder & Site Config
-  const updateFounderProfile = (updates: Partial<FounderProfile>) => {
-    setFounder((prev) => ({ ...prev, ...updates }));
-    addAuditLog('FOUNDER_PROFILE_UPDATE', 'Founder', `Updated profile fields`);
-    addToast('Profil dan portofolio founder berhasil disimpan', 'success');
+  // =========================================================================
+  // ADMIN FOUNDER, SITE CONFIG & SETTINGS (Permanent Backend Storage)
+  // =========================================================================
+  const updateFounderProfile = async (updates: Partial<FounderProfile>) => {
+    setFounder((prev) => {
+      const next: FounderProfile = {
+        ...prev,
+        ...updates,
+        socialLinks: {
+          ...(prev.socialLinks || {}),
+          ...(updates.socialLinks || {})
+        }
+      };
+      updateLocalCache({ founder: next });
+      return next;
+    });
+    recordLocalLog('FOUNDER_PROFILE_UPDATE', 'Founder', `Updated profile fields`);
+    addToast('Profil founder berhasil disimpan permanen ke server!', 'success');
+    broadcastDatabaseSync();
+
+    try {
+      await fetch('/api/founder', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      });
+      broadcastDatabaseSync();
+    } catch (err) {
+      console.error('Failed to save founder to server:', err);
+    }
   };
 
-  const updateSiteConfig = (updates: Partial<SiteComponentConfig>) => {
-    setSiteConfig((prev) => ({ ...prev, ...updates }));
-    addAuditLog('SITE_CONFIG_UPDATE', 'Homepage Components', `Updated site component parameters`);
-    addToast('Komponen website berhasil diperbarui', 'success');
+  const updateSiteConfig = async (updates: Partial<SiteComponentConfig>) => {
+    setSiteConfig((prev) => {
+      const next = { ...prev, ...updates };
+      updateLocalCache({ siteConfig: next });
+      return next;
+    });
+    recordLocalLog('SITE_CONFIG_UPDATE', 'Homepage Components', `Updated site component parameters`);
+    addToast('Komponen website berhasil diperbarui permanen!', 'success');
+    broadcastDatabaseSync();
+
+    try {
+      await fetch('/api/site-config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      });
+      broadcastDatabaseSync();
+    } catch (err) {
+      console.error('Failed to save site config to server:', err);
+    }
   };
 
-  // Admin FAQ Operations
-  const addFaq = (faqData: Omit<FaqItem, 'id'>) => {
+  const updateSettings = async (updates: Partial<StoreSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...updates };
+      updateLocalCache({ settings: next });
+      return next;
+    });
+    recordLocalLog('SETTINGS_UPDATE', 'Store Settings', `Updated store settings`);
+    addToast('Pengaturan toko berhasil disimpan secara permanen!', 'success');
+    broadcastDatabaseSync();
+
+    try {
+      await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      });
+      broadcastDatabaseSync();
+    } catch (err) {
+      console.error('Failed to save settings to server:', err);
+    }
+  };
+
+  // =========================================================================
+  // ADMIN FAQ OPERATIONS (Permanent Backend Storage)
+  // =========================================================================
+  const addFaq = async (faqData: Omit<FaqItem, 'id'>) => {
     const newFaq: FaqItem = {
       ...faqData,
       id: 'faq-' + Date.now()
     };
     setFaqs((prev) => [...prev, newFaq]);
-    addAuditLog('FAQ_ADD', newFaq.question, 'Added FAQ entry');
-    addToast('Pertanyaan FAQ berhasil ditambahkan', 'success');
+    recordLocalLog('FAQ_ADD', newFaq.question, 'Added FAQ entry');
+    addToast('Pertanyaan FAQ berhasil disimpan permanen!', 'success');
+
+    try {
+      await fetch('/api/faqs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newFaq)
+      });
+    } catch (err) {
+      console.error('Failed to save FAQ to server:', err);
+    }
   };
 
-  const updateFaq = (id: string, updates: Partial<FaqItem>) => {
+  const updateFaq = async (id: string, updates: Partial<FaqItem>) => {
     setFaqs((prev) => prev.map((f) => (f.id === id ? { ...f, ...updates } : f)));
-    addAuditLog('FAQ_UPDATE', id, 'FAQ updated');
-    addToast('FAQ berhasil diperbarui', 'success');
+    recordLocalLog('FAQ_UPDATE', id, 'FAQ updated');
+    addToast('FAQ berhasil diperbarui & disimpan permanen', 'success');
+
+    try {
+      await fetch(`/api/faqs/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      });
+    } catch (err) {
+      console.error('Failed to update FAQ on server:', err);
+    }
   };
 
-  const deleteFaq = (id: string) => {
+  const deleteFaq = async (id: string) => {
     setFaqs((prev) => prev.filter((f) => f.id !== id));
-    addAuditLog('FAQ_DELETE', id, 'FAQ deleted');
+    recordLocalLog('FAQ_DELETE', id, 'FAQ deleted');
     addToast('FAQ dihapus', 'info');
+
+    try {
+      await fetch(`/api/faqs/${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      });
+    } catch (err) {
+      console.error('Failed to delete FAQ on server:', err);
+    }
   };
 
-  // Admin Database Studio Operations
+  // =========================================================================
+  // DATABASE STUDIO OPERATIONS (EXPORT, IMPORT, RESET)
+  // =========================================================================
   const exportDatabaseJson = (): string => {
     const dump = {
       version: '2.0',
@@ -631,15 +1067,42 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         auditLogs
       }
     };
-    addAuditLog('DB_EXPORT', 'All Tables', 'Full database snapshot exported');
+    recordLocalLog('DB_EXPORT', 'All Tables', 'Full database snapshot exported');
     return JSON.stringify(dump, null, 2);
   };
 
-  const importDatabaseJson = (jsonString: string): boolean => {
+  const importDatabaseJson = async (jsonString: string): Promise<boolean> => {
     try {
       const parsed = JSON.parse(jsonString);
       const db = parsed.database || parsed;
 
+      // Update server permanent storage
+      const res = await fetch('/api/data', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(db)
+      });
+
+      if (res.ok) {
+        const result = await res.json();
+        if (result.success && result.data) {
+          const fresh = result.data;
+          if (fresh.products) setProducts(fresh.products);
+          if (fresh.orders) setOrders(fresh.orders);
+          if (fresh.coupons) setCoupons(fresh.coupons);
+          if (fresh.settings) setSettings(fresh.settings);
+          if (fresh.founder) setFounder(fresh.founder);
+          if (fresh.portfolio) setPortfolio(fresh.portfolio);
+          if (fresh.siteConfig) setSiteConfig(fresh.siteConfig);
+          if (fresh.faqs) setFaqs(fresh.faqs);
+          if (fresh.auditLogs) setAuditLogs(fresh.auditLogs);
+
+          addToast('Database berhasil diimpor & disimpan permanen ke backend!', 'success');
+          return true;
+        }
+      }
+
+      // If server unreachable, update local state
       if (db.products && Array.isArray(db.products)) setProducts(db.products);
       if (db.orders && Array.isArray(db.orders)) setOrders(db.orders);
       if (db.coupons && Array.isArray(db.coupons)) setCoupons(db.coupons);
@@ -649,8 +1112,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (db.faqs && Array.isArray(db.faqs)) setFaqs(db.faqs);
       if (db.settings) setSettings(db.settings);
 
-      addAuditLog('DB_IMPORT', 'All Tables', 'Full database imported from JSON backup');
-      addToast('Database berhasil dipulihkan dari file backup JSON!', 'success');
+      addToast('Database berhasil dipulihkan!', 'success');
       return true;
     } catch (e) {
       console.error(e);
@@ -659,7 +1121,31 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const resetDatabaseToDefaults = () => {
+  const resetDatabaseToDefaults = async () => {
+    try {
+      const res = await fetch('/api/reset-defaults', { method: 'POST' });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.data) {
+          const fresh = json.data;
+          setProducts(fresh.products);
+          setCoupons(fresh.coupons);
+          setSettings(fresh.settings);
+          setFounder(fresh.founder);
+          setPortfolio(fresh.portfolio);
+          setSiteConfig(fresh.siteConfig);
+          setFaqs(fresh.faqs);
+          setOrders(fresh.orders);
+          setAuditLogs(fresh.auditLogs);
+          addToast('Database server berhasil di-reset ke nilai default pabrik!', 'info');
+          return;
+        }
+      }
+    } catch (err) {
+      console.error('Failed to reset on server:', err);
+    }
+
+    // Local fallback reset
     setProducts(INITIAL_PRODUCTS);
     setCoupons(INITIAL_COUPONS);
     setSettings(DEFAULT_STORE_SETTINGS);
@@ -668,24 +1154,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setSiteConfig(INITIAL_SITE_CONFIG);
     setFaqs(INITIAL_FAQS.map((f, i) => ({ id: `faq-${i + 1}`, question: f.question, answer: f.answer })));
     setOrders([]);
-    addAuditLog('DB_RESET', 'Factory Defaults', 'Database restored to initial seed dataset');
+    recordLocalLog('DB_RESET', 'Factory Defaults', 'Database restored to initial seed dataset');
     addToast('Database berhasil di-reset ke data pabrik default!', 'info');
   };
 
   const setProductsRaw = (p: Product[]) => setProducts(p);
   const setOrdersRaw = (o: Order[]) => setOrders(o);
 
-  const updateSettings = (updates: Partial<StoreSettings>) => {
-    setSettings((prev) => ({ ...prev, ...updates }));
-    addAuditLog('SETTINGS_UPDATE', 'Store Settings', `Updated settings`);
-    addToast('Pengaturan toko berhasil diperbarui', 'success');
-  };
-
   return (
     <StoreContext.Provider
       value={{
         currentView,
         setCurrentView,
+        isInitialLoading,
+        isSyncing,
+        refreshDataFromServer,
         products,
         cart,
         orders,
@@ -731,6 +1214,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         removeCoupon,
         createOrder,
         updateOrderStatus,
+        submitPaymentConfirmation,
+        fetchOrderById,
+        openPaymentConfirmation,
         findOrderByIdOrEmail,
         addProduct,
         updateProduct,

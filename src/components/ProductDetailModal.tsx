@@ -11,7 +11,11 @@ import {
   Zap,
   HelpCircle,
   FileCheck,
-  ChevronRight
+  ChevronRight,
+  Clock,
+  Layers,
+  FileCode2,
+  Quote
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { formatIDR, buildWhatsAppLink } from '../lib/utils';
@@ -25,7 +29,8 @@ export const ProductDetailModal: React.FC = () => {
     cart, 
     setIsCheckoutOpen,
     settings,
-    products 
+    products,
+    reviews
   } = useStore();
 
   const [activeImageIndex, setActiveImageIndex] = useState(0);
@@ -71,13 +76,20 @@ export const ProductDetailModal: React.FC = () => {
     .filter((p) => p.category === product.category && p.id !== product.id && p.status === 'published')
     .slice(0, 3);
 
+  // Relevant reviews
+  const relevantReviews = reviews.filter((r) => 
+    r.productName.toLowerCase().includes(product.title.split(' ')[0].toLowerCase()) ||
+    r.productName.toLowerCase().includes(product.category)
+  );
+  const displayReview = relevantReviews.length > 0 ? relevantReviews[0] : reviews[0];
+
   const images = product.gallery && product.gallery.length > 0 
     ? product.gallery 
     : [product.thumbnail];
 
   return (
     <div 
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 overflow-y-auto bg-neutral-950/70 backdrop-blur-xs animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 overflow-y-auto bg-neutral-950/75 backdrop-blur-xs animate-in fade-in duration-200"
       onClick={() => setSelectedProduct(null)}
     >
       <div 
@@ -87,14 +99,14 @@ export const ProductDetailModal: React.FC = () => {
         {/* Sticky Close Button Header */}
         <div className="sticky top-0 z-20 flex items-center justify-between px-6 py-4 bg-white/95 backdrop-blur-md border-b border-neutral-100">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-800">
-            <span>Detail Produk</span>
+            <span>Detail Produk Resmi</span>
             <span aria-hidden="true" className="text-neutral-300">/</span>
             <span className="text-neutral-500 capitalize">{product.category.replace('-', ' ')}</span>
           </div>
 
           <button
             onClick={() => setSelectedProduct(null)}
-            className="p-1.5 rounded-full text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors"
+            className="p-1.5 rounded-full text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer"
             aria-label="Tutup Detail"
           >
             <X className="w-5 h-5" />
@@ -109,17 +121,22 @@ export const ProductDetailModal: React.FC = () => {
             
             {/* Left: Gallery Images */}
             <div className="md:col-span-6 space-y-3">
-              <div className="relative aspect-4/3 w-full bg-neutral-100 rounded-2xl overflow-hidden border border-neutral-200/80 shadow-xs">
+              <div className="relative aspect-4/3 w-full bg-neutral-100 rounded-2xl overflow-hidden border border-neutral-200/90 shadow-xs">
                 <img
                   src={images[activeImageIndex] || product.thumbnail}
                   alt={product.title}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover object-center"
+                  className="w-full h-full object-cover object-center transition-all duration-300"
                 />
 
                 {product.badge && (
                   <span className="absolute top-3 left-3 bg-neutral-900/90 text-white font-semibold text-[11px] px-2.5 py-1 rounded-md shadow-xs">
                     {product.badge}
+                  </span>
+                )}
+                {product.discountPercentage && (
+                  <span className="absolute top-3 right-3 bg-rose-600 text-white font-bold text-[11px] px-2.5 py-1 rounded-md shadow-xs">
+                    Hemat {product.discountPercentage}%
                   </span>
                 )}
               </div>
@@ -154,10 +171,10 @@ export const ProductDetailModal: React.FC = () => {
                   href={product.demoUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full py-2.5 px-4 bg-neutral-100 hover:bg-neutral-200/80 text-neutral-800 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2"
+                  className="w-full py-2.5 px-4 bg-neutral-100 hover:bg-neutral-200/80 text-neutral-800 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2 shadow-2xs"
                 >
                   <ExternalLink className="w-3.5 h-3.5 text-neutral-600" />
-                  <span>Lihat Demo Interaktif Produk</span>
+                  <span>Lihat Demo Interaktif Langsung</span>
                 </a>
               )}
             </div>
@@ -169,16 +186,16 @@ export const ProductDetailModal: React.FC = () => {
               <div className="flex items-center gap-2 text-xs text-neutral-500">
                 <div className="flex items-center gap-1 font-mono text-neutral-800 font-semibold">
                   <Star className="w-4 h-4 text-amber-500 fill-amber-400" />
-                  <span>{product.rating}</span>
+                  <span className="font-bold">{product.rating}</span>
                 </div>
                 <span aria-hidden="true" className="text-neutral-300">·</span>
-                <span className="font-mono tabular-nums">{product.soldCount} terjual</span>
+                <span className="font-mono tabular-nums">{product.soldCount} pembeli puas</span>
                 <span aria-hidden="true" className="text-neutral-300">·</span>
-                <span className="text-emerald-700 font-medium">Stok Digital Tersedia</span>
+                <span className="text-emerald-700 font-semibold">Akses Instan 24 Jam</span>
               </div>
 
               {/* Product Title */}
-              <h1 className="text-xl sm:text-2xl font-extrabold text-neutral-900 leading-snug">
+              <h1 className="text-xl sm:text-2xl font-black text-neutral-900 leading-snug">
                 {product.title}
               </h1>
 
@@ -188,32 +205,32 @@ export const ProductDetailModal: React.FC = () => {
               </p>
 
               {/* Pricing Box */}
-              <div className="p-4 bg-neutral-50 rounded-2xl border border-neutral-200/80 space-y-1">
+              <div className="p-4 bg-neutral-50 rounded-2xl border border-neutral-200/90 space-y-1">
                 <div className="text-[11px] uppercase tracking-wider text-neutral-400 font-semibold">
-                  Harga Penawaran Khusus
+                  Harga Penawaran Resmi
                 </div>
                 <div className="flex items-baseline gap-3">
-                  <span className="text-2xl sm:text-3xl font-black text-neutral-900 font-mono tracking-tight">
+                  <span className="text-2xl sm:text-3xl font-black text-neutral-900 font-mono tracking-tight tabular-nums">
                     {formatIDR(effectivePrice)}
                   </span>
                   {product.promoPrice && (
                     <>
-                      <span className="text-sm text-neutral-400 line-through font-mono">
+                      <span className="text-sm text-neutral-400 line-through font-mono tabular-nums">
                         {formatIDR(product.price)}
                       </span>
                       <span className="bg-rose-50 text-rose-700 text-xs font-bold px-2 py-0.5 rounded-md border border-rose-200">
-                        Hemat {product.discountPercentage}%
+                        Diskon {product.discountPercentage}%
                       </span>
                     </>
                   )}
                 </div>
               </div>
 
-              {/* Primary Actions */}
+              {/* Primary Actions: Prominent Beli Sekarang Button */}
               <div className="space-y-2.5 pt-1">
                 <button
                   onClick={handleBuyNow}
-                  className="w-full py-3.5 px-6 bg-neutral-900 hover:bg-neutral-800 text-white font-bold text-sm rounded-xl transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-3.5 px-6 bg-neutral-900 hover:bg-neutral-800 text-white font-bold text-sm rounded-xl transition-all shadow-md hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <ShoppingBag className="w-4 h-4" />
                   <span>Beli Sekarang (Download Instan)</span>
@@ -229,7 +246,7 @@ export const ProductDetailModal: React.FC = () => {
                     }`}
                   >
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>{isAlreadyInCart ? 'Di Keranjang' : '+ Keranjang'}</span>
+                    <span>{isAlreadyInCart ? 'Sudah di Keranjang' : '+ Keranjang'}</span>
                   </button>
 
                   <a
@@ -248,9 +265,9 @@ export const ProductDetailModal: React.FC = () => {
               <div className="p-3.5 bg-emerald-50/70 border border-emerald-200/80 rounded-xl flex items-start gap-3 text-xs text-emerald-900">
                 <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
                 <div>
-                  <div className="font-bold">Jaminan Produk Digital Resmi</div>
+                  <div className="font-bold">Jaminan Lisensi Resmi & Download Langsung</div>
                   <div className="text-emerald-800/90 text-[11px] leading-relaxed">
-                    Produk digital dikirim langsung seketika setelah pembayaran berhasil via QRIS atau Virtual Account. Link unduh aktif selamanya.
+                    Produk digital dikirim seketika begitu pembayaran terkonfirmasi otomatis. Tautan unduh file & template aktif selamanya tanpa biaya langganan.
                   </div>
                 </div>
               </div>
@@ -259,7 +276,7 @@ export const ProductDetailModal: React.FC = () => {
 
           </div>
 
-          {/* Section: Comprehensive Tabs / Full Description */}
+          {/* Section: Comprehensive Details, Specifications & Guidance */}
           <div className="border-t border-neutral-200 pt-8 space-y-8">
             
             {/* Full Prose Description */}
@@ -282,7 +299,7 @@ export const ProductDetailModal: React.FC = () => {
                   <span>Manfaat Utama Produk</span>
                 </h3>
                 <ul className="space-y-2 text-xs text-neutral-600">
-                  {product.benefits.map((benefit, i) => (
+                  {(product.benefits || []).map((benefit, i) => (
                     <li key={i} className="flex items-start gap-2">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                       <span>{benefit}</span>
@@ -298,7 +315,7 @@ export const ProductDetailModal: React.FC = () => {
                   <span>Fitur & Keunggulan</span>
                 </h3>
                 <ul className="space-y-2 text-xs text-neutral-600">
-                  {product.features.map((feature, i) => (
+                  {(product.features || []).map((feature, i) => (
                     <li key={i} className="flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0 mt-1.5" />
                       <span>{feature}</span>
@@ -309,17 +326,17 @@ export const ProductDetailModal: React.FC = () => {
 
             </div>
 
-            {/* Package Content & Specifications */}
+            {/* Package Content & Technical Specifications */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               
-              {/* Package Content */}
-              <div className="p-5 bg-white rounded-2xl border border-neutral-200/80 space-y-3">
+              {/* Package Content (Apa Saja yang Didapatkan) */}
+              <div className="p-5 bg-white rounded-2xl border border-neutral-200/80 space-y-3 shadow-2xs">
                 <h3 className="text-sm font-bold text-neutral-900 flex items-center gap-2">
                   <FileCheck className="w-4 h-4 text-blue-600" />
-                  <span>Apa Saja yang Anda Dapatkan?</span>
+                  <span>Apa Saja yang Anda Dapatkan? (Isi Paket)</span>
                 </h3>
                 <ul className="space-y-2 text-xs text-neutral-600">
-                  {product.packageContent.map((item, i) => (
+                  {(product.packageContent || []).map((item, i) => (
                     <li key={i} className="flex items-start gap-2">
                       <span className="font-mono text-emerald-700 font-bold">✓</span>
                       <span>{item}</span>
@@ -328,14 +345,15 @@ export const ProductDetailModal: React.FC = () => {
                 </ul>
               </div>
 
-              {/* Specifications Table */}
-              <div className="p-5 bg-white rounded-2xl border border-neutral-200/80 space-y-3">
-                <h3 className="text-sm font-bold text-neutral-900">
-                  Spesifikasi Teknis
+              {/* Specifications Table (Format file, compatibility, license) */}
+              <div className="p-5 bg-white rounded-2xl border border-neutral-200/80 space-y-3 shadow-2xs">
+                <h3 className="text-sm font-bold text-neutral-900 flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-neutral-700" />
+                  <span>Spesifikasi Teknis & Lisensi</span>
                 </h3>
                 <div className="divide-y divide-neutral-100 text-xs">
-                  {Object.entries(product.specifications).map(([key, val]) => (
-                    <div key={key} className="py-2 flex items-center justify-between">
+                  {Object.entries(product.specifications || {}).map(([key, val]) => (
+                    <div key={key} className="py-2.5 flex items-center justify-between">
                       <span className="text-neutral-500">{key}</span>
                       <span className="font-semibold text-neutral-900">{val}</span>
                     </div>
@@ -345,27 +363,50 @@ export const ProductDetailModal: React.FC = () => {
 
             </div>
 
-            {/* How to receive product */}
-            <div className="p-5 bg-neutral-900 text-white rounded-2xl space-y-3">
+            {/* Cara Memperoleh & Menggunakan (Alur Transaksi Jelas) */}
+            <div className="p-6 bg-neutral-900 text-white rounded-2xl space-y-4">
               <h3 className="text-sm font-bold flex items-center gap-2">
                 <Zap className="w-4 h-4 text-emerald-400" />
-                <span>Cara Memperoleh & Menggunakan Produk</span>
+                <span>Alur Pembelian & Penggunaan Produk (Sangat Mudah)</span>
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs text-neutral-300">
-                <div className="space-y-1">
-                  <div className="font-mono text-emerald-400 font-bold text-sm">01. Checkout</div>
-                  <p>Klik tombol beli dan lengkapi nama serta nomor WhatsApp/email Anda.</p>
+                <div className="space-y-1.5 p-3 rounded-xl bg-neutral-800/80 border border-neutral-700/60">
+                  <div className="font-mono text-emerald-400 font-bold text-sm">01. Checkout Cepat</div>
+                  <p className="leading-relaxed">Klik &ldquo;Beli Sekarang&rdquo; lalu isi nama, email, dan WhatsApp aktif Anda.</p>
                 </div>
-                <div className="space-y-1">
-                  <div className="font-mono text-emerald-400 font-bold text-sm">02. Bayar QRIS/VA</div>
-                  <p>Scan QRIS dari aplikasi apa saja atau transfer via Virtual Account otomatis.</p>
+                <div className="space-y-1.5 p-3 rounded-xl bg-neutral-800/80 border border-neutral-700/60">
+                  <div className="font-mono text-emerald-400 font-bold text-sm">02. Pembayaran Otomatis</div>
+                  <p className="leading-relaxed">Scan QRIS dari aplikasi bank/e-wallet mana saja atau transfer Virtual Account.</p>
                 </div>
-                <div className="space-y-1">
-                  <div className="font-mono text-emerald-400 font-bold text-sm">03. Download Langsung</div>
-                  <p>Halaman unduh file master & tautan Canva/Google Drive langsung terbuka instan.</p>
+                <div className="space-y-1.5 p-3 rounded-xl bg-neutral-800/80 border border-neutral-700/60">
+                  <div className="font-mono text-emerald-400 font-bold text-sm">03. Download & Gunakan</div>
+                  <p className="leading-relaxed">Link unduh file atau copy template Canva langsung terbuka dan tersimpan ke email.</p>
                 </div>
               </div>
             </div>
+
+            {/* Testimonial Highlight for this Product */}
+            {displayReview && (
+              <div className="p-5 bg-neutral-50 rounded-2xl border border-neutral-200/80 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-neutral-700 uppercase tracking-wider flex items-center gap-1.5">
+                    <Quote className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Ulasan Pembeli Terverifikasi</span>
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {[...Array(displayReview.rating)].map((_, i) => (
+                      <Star key={i} className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+                    ))}
+                  </div>
+                </div>
+                <p className="text-xs sm:text-sm text-neutral-700 italic leading-relaxed">
+                  &ldquo;{displayReview.comment}&rdquo;
+                </p>
+                <div className="text-[11px] text-neutral-500 font-medium">
+                  — <span className="font-bold text-neutral-800">{displayReview.authorName}</span> ({displayReview.role}) · {displayReview.date}
+                </div>
+              </div>
+            )}
 
             {/* Related Products Section */}
             {relatedProducts.length > 0 && (
@@ -396,7 +437,7 @@ export const ProductDetailModal: React.FC = () => {
                         <div className="text-xs font-bold text-neutral-900 truncate group-hover:text-emerald-700">
                           {rel.title}
                         </div>
-                        <div className="text-[11px] text-neutral-500 font-mono">
+                        <div className="text-[11px] text-neutral-500 font-mono tabular-nums">
                           {formatIDR(rel.promoPrice ?? rel.price)}
                         </div>
                       </div>

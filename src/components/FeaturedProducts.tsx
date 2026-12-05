@@ -6,9 +6,15 @@ import { ProductCard } from './ProductCard';
 export const FeaturedProducts: React.FC = () => {
   const { products, setSelectedCategory } = useStore();
 
-  const featuredList = products
-    .filter((p) => p.status === 'published' && (p.badge === 'Terlaris' || p.badge === 'Pilihan'))
-    .slice(0, 4);
+  const featuredList = React.useMemo(() => {
+    const published = products.filter((p) => p.status === 'published' || !p.status);
+    const withBadges = published.filter((p) => p.badge === 'Terlaris' || p.badge === 'Pilihan');
+    if (withBadges.length >= 4) {
+      return withBadges.slice(0, 4);
+    }
+    const others = published.filter((p) => p.badge !== 'Terlaris' && p.badge !== 'Pilihan');
+    return [...withBadges, ...others].slice(0, 4);
+  }, [products]);
 
   const handleViewAll = () => {
     setSelectedCategory('all');

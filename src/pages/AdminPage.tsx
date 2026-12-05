@@ -33,10 +33,11 @@ import {
   Terminal,
   Eye,
   Sliders,
-  X
+  X,
+  XCircle
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { formatIDR, slugify } from '../lib/utils';
+import { formatIDR, slugify, normalizeOrderStatus, getOrderStatusBadgeInfo, buildWhatsAppLink } from '../lib/utils';
 import { 
   Product, 
   ProductCategory, 
@@ -94,8 +95,25 @@ export const AdminPage: React.FC = () => {
     importDatabaseJson,
     resetDatabaseToDefaults,
     updateSettings,
+    openPaymentConfirmation,
     addToast
   } = useStore();
+
+  // Order Management Filter & Modal State
+  const [orderFilter, setOrderFilter] = useState<'all' | 'menunggu_admin' | 'menunggu_bayar' | 'terverifikasi' | 'ditolak'>('all');
+  const [orderSearchQuery, setOrderSearchQuery] = useState('');
+  const [rejectOrderModal, setRejectOrderModal] = useState<{
+    isOpen: boolean;
+    orderId: string;
+    orderNumber: string;
+    reason: string;
+  }>({
+    isOpen: false,
+    orderId: '',
+    orderNumber: '',
+    reason: 'Dana belum masuk ke mutasi rekening bank setelah 24 jam'
+  });
+  const [previewProofUrl, setPreviewProofUrl] = useState<string | null>(null);
 
   // Authentication State
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
@@ -154,8 +172,53 @@ export const AdminPage: React.FC = () => {
 
   // Site Component Live State
   const [componentForm, setComponentForm] = useState({ ...siteConfig });
-  const [founderForm, setFounderForm] = useState({ ...founder });
+  const [founderForm, setFounderForm] = useState({
+    name: founder?.name || '',
+    role: founder?.role || '',
+    tagline: founder?.tagline || '',
+    photo: founder?.photo || '',
+    bio: founder?.bio || '',
+    experienceYears: founder?.experienceYears || 7,
+    completedProjects: founder?.completedProjects || 140,
+    clientSatisfaction: founder?.clientSatisfaction || 99.4,
+    skillsText: (founder?.skills || []).join('\n'),
+    certificationsText: (founder?.certifications || []).join('\n'),
+    socialLinkedin: founder?.socialLinks?.linkedin || '',
+    socialGithub: founder?.socialLinks?.github || '',
+    socialInstagram: founder?.socialLinks?.instagram || '',
+    socialWhatsapp: founder?.socialLinks?.whatsapp || '',
+    socialEmail: founder?.socialLinks?.email || ''
+  });
   const [settingsForm, setSettingsForm] = useState({ ...settings });
+
+  // Sync internal forms whenever authoritative server database changes
+  React.useEffect(() => {
+    setComponentForm({ ...siteConfig });
+  }, [siteConfig]);
+
+  React.useEffect(() => {
+    setFounderForm({
+      name: founder?.name || '',
+      role: founder?.role || '',
+      tagline: founder?.tagline || '',
+      photo: founder?.photo || '',
+      bio: founder?.bio || '',
+      experienceYears: founder?.experienceYears || 7,
+      completedProjects: founder?.completedProjects || 140,
+      clientSatisfaction: founder?.clientSatisfaction || 99.4,
+      skillsText: (founder?.skills || []).join('\n'),
+      certificationsText: (founder?.certifications || []).join('\n'),
+      socialLinkedin: founder?.socialLinks?.linkedin || '',
+      socialGithub: founder?.socialLinks?.github || '',
+      socialInstagram: founder?.socialLinks?.instagram || '',
+      socialWhatsapp: founder?.socialLinks?.whatsapp || '',
+      socialEmail: founder?.socialLinks?.email || ''
+    });
+  }, [founder]);
+
+  React.useEffect(() => {
+    setSettingsForm({ ...settings });
+  }, [settings]);
 
   // FAQ Modal
   const [isFaqModalOpen, setIsFaqModalOpen] = useState(false);
@@ -186,12 +249,18 @@ export const AdminPage: React.FC = () => {
   };
 
   // Stats Calculations
-  const totalRevenue = orders
-    .filter((o) => o.paymentStatus === 'paid')
-    .reduce((sum, o) => sum + o.totalAmount, 0);
+  const verifiedOrders = orders.filter((o) => {
+    const s = normalizeOrderStatus(o.paymentStatus);
+    return s === 'Pembayaran Terverifikasi' || s === 'Selesai';
+  });
 
-  const pendingOrders = orders.filter((o) => o.paymentStatus === 'pending');
-  const paidOrders = orders.filter((o) => o.paymentStatus === 'paid');
+  const totalRevenue = verifiedOrders.reduce((sum, o) => sum + o.totalAmount, 0);
+
+  const pendingAdminOrders = orders.filter((o) => normalizeOrderStatus(o.paymentStatus) === 'Menunggu Konfirmasi Admin');
+  const pendingPaymentOrders = orders.filter((o) => normalizeOrderStatus(o.paymentStatus) === 'Menunggu Pembayaran');
+  const rejectedOrders = orders.filter((o) => normalizeOrderStatus(o.paymentStatus) === 'Ditolak');
+  const paidOrders = verifiedOrders;
+  const pendingOrders = pendingPaymentOrders;
 
   // Product actions
   const openNewProduct = () => {
@@ -386,7 +455,32 @@ export const AdminPage: React.FC = () => {
   // Save Founder Profile
   const handleSaveFounder = (e: React.FormEvent) => {
     e.preventDefault();
-    updateFounderProfile(founderForm);
+    const skills = founderForm.skillsText
+      ? founderForm.skillsText.split('\n').map((s) => s.trim()).filter(Boolean)
+      : (founder?.skills || []);
+    const certifications = founderForm.certificationsText
+      ? founderForm.certificationsText.split('\n').map((s) => s.trim()).filter(Boolean)
+      : (founder?.certifications || []);
+
+    updateFounderProfile({
+      name: founderForm.name,
+      role: founderForm.role,
+      tagline: founderForm.tagline,
+      photo: founderForm.photo,
+      bio: founderForm.bio,
+      experienceYears: Number(founderForm.experienceYears),
+      completedProjects: Number(founderForm.completedProjects),
+      clientSatisfaction: Number(founderForm.clientSatisfaction),
+      skills,
+      certifications,
+      socialLinks: {
+        linkedin: founderForm.socialLinkedin,
+        github: founderForm.socialGithub,
+        instagram: founderForm.socialInstagram,
+        whatsapp: founderForm.socialWhatsapp,
+        email: founderForm.socialEmail
+      }
+    });
   };
 
   // Export DB as downloadable JSON
@@ -403,9 +497,9 @@ export const AdminPage: React.FC = () => {
   };
 
   // Import DB from JSON
-  const handleExecuteImport = () => {
+  const handleExecuteImport = async () => {
     if (!jsonImportText.trim()) return;
-    const success = importDatabaseJson(jsonImportText);
+    const success = await importDatabaseJson(jsonImportText);
     if (success) {
       setShowJsonImportModal(false);
       setJsonImportText('');
@@ -638,10 +732,16 @@ export const AdminPage: React.FC = () => {
                 <ShoppingBag className="w-4 h-4" />
                 <span>Pesanan & Transaksi</span>
               </div>
-              {pendingOrders.length > 0 && (
-                <span className="font-mono text-[10px] bg-amber-500 text-neutral-950 font-bold px-1.5 py-0.2 rounded-full">
-                  {pendingOrders.length}
+              {pendingAdminOrders.length > 0 ? (
+                <span className="font-mono text-[10px] bg-blue-500 text-white font-bold px-1.5 py-0.5 rounded-full animate-pulse">
+                  {pendingAdminOrders.length} Baru
                 </span>
+              ) : pendingPaymentOrders.length > 0 ? (
+                <span className="font-mono text-[10px] bg-amber-500 text-neutral-950 font-bold px-1.5 py-0.2 rounded-full">
+                  {pendingPaymentOrders.length}
+                </span>
+              ) : (
+                <span className="font-mono text-[10px] text-neutral-400">{orders.length}</span>
               )}
             </button>
 
@@ -938,6 +1038,23 @@ export const AdminPage: React.FC = () => {
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Reset Data</span>
                   </button>
+                </div>
+              </div>
+
+              {/* Permanent Backend Storage Active Status Banner */}
+              <div className="p-4 bg-emerald-950/30 border border-emerald-800/60 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></div>
+                  <div>
+                    <span className="font-bold text-emerald-300">Penyimpanan Database Backend Permanen Aktif</span>
+                    <p className="text-[11px] text-neutral-400 mt-0.5">
+                      Semua perubahan produk, portofolio, kupon, dan pengaturan disimpan ke backend server (/data/store_database.json). Data tidak akan kembali ke demo saat website di-refresh atau dibuka lewat tautan baru.
+                    </p>
+                  </div>
+                </div>
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-neutral-900 border border-neutral-800 rounded-lg font-mono text-[10px] text-emerald-400 shrink-0">
+                  <Server className="w-3 h-3 text-emerald-400" />
+                  <span>Permanent Mode: Active</span>
                 </div>
               </div>
 
@@ -1482,85 +1599,424 @@ export const AdminPage: React.FC = () => {
           {/* ======================================================== */}
           {activeSection === 'orders' && (
             <div className="space-y-6 max-w-6xl">
-              <div>
-                <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center gap-2">
-                  <ShoppingBag className="w-6 h-6 text-emerald-400" />
-                  <span>Daftar Transaksi & Konfirmasi Pesanan</span>
-                </h2>
-                <p className="text-xs text-neutral-400 mt-1">
-                  Verifikasi status pembayaran pembeli secara otomatis atau ubah ke PAID secara manual jika ada transfer langsung.
-                </p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center gap-2">
+                    <ShoppingBag className="w-6 h-6 text-emerald-400" />
+                    <span>Verifikasi Pembayaran & Kelola Pesanan</span>
+                  </h2>
+                  <p className="text-xs text-neutral-400 mt-1">
+                    Pastikan dana pembeli telah benar-benar masuk ke mutasi rekening bank/e-wallet sebelum mengubah status ke "Pembayaran Terverifikasi".
+                  </p>
+                </div>
+
+                {/* Quick Search */}
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Cari order / nama / email..."
+                    value={orderSearchQuery}
+                    onChange={(e) => setOrderSearchQuery(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2 bg-neutral-900 border border-neutral-800 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
               </div>
 
-              <div className="space-y-3">
-                {orders.map((ord) => (
-                  <div key={ord.id} className="p-5 bg-neutral-900 border border-neutral-800 rounded-3xl space-y-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-white text-sm">{ord.orderNumber}</span>
-                          <span className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded ${
-                            ord.paymentStatus === 'paid' ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-amber-950 text-amber-300 border border-amber-800'
-                          }`}>
-                            {ord.paymentStatus.toUpperCase()}
-                          </span>
+              {/* Strict Security Principle Banner */}
+              <div className="p-4 bg-gradient-to-r from-amber-950/60 to-neutral-900 border border-amber-500/40 rounded-2xl flex items-start gap-3 shadow-lg">
+                <ShieldCheck className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                <div className="text-xs space-y-1">
+                  <span className="font-bold text-amber-300">
+                    SOP Verifikasi Finansial (Anti-Penipuan Struk Palsu):
+                  </span>
+                  <p className="text-neutral-300 leading-relaxed">
+                    Jangan menganggap tangkapan layar (screenshot) sebagai bukti pembayaran yang valid. Status <strong>"Pembayaran Terverifikasi"</strong> hanya boleh diberikan setelah Anda membuka aplikasi m-Banking/e-wallet dan memastikan dana sejumlah tagihan benar-benar telah masuk ke rekening. Tautan unduh produk otomatis terbuka untuk pembeli begitu Anda menekan tombol verifikasi.
+                  </p>
+                </div>
+              </div>
+
+              {/* Status Filter Tabs */}
+              <div className="flex flex-wrap gap-2 text-xs font-semibold">
+                <button
+                  onClick={() => setOrderFilter('all')}
+                  className={`py-2 px-3 rounded-xl border transition-all cursor-pointer ${
+                    orderFilter === 'all'
+                      ? 'bg-neutral-800 text-white border-neutral-600 shadow-sm'
+                      : 'bg-neutral-950 text-neutral-400 border-neutral-800 hover:text-white'
+                  }`}
+                >
+                  Semua ({orders.length})
+                </button>
+
+                <button
+                  onClick={() => setOrderFilter('menunggu_admin')}
+                  className={`py-2 px-3 rounded-xl border transition-all flex items-center gap-1.5 cursor-pointer ${
+                    orderFilter === 'menunggu_admin'
+                      ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
+                      : 'bg-neutral-950 text-blue-400 border-neutral-800 hover:text-blue-300'
+                  }`}
+                >
+                  <span>Perlu Verifikasi Mutasi</span>
+                  {pendingAdminOrders.length > 0 && (
+                    <span className="bg-blue-500 text-white font-bold px-1.5 py-0.2 rounded-full text-[10px]">
+                      {pendingAdminOrders.length}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  onClick={() => setOrderFilter('menunggu_bayar')}
+                  className={`py-2 px-3 rounded-xl border transition-all cursor-pointer ${
+                    orderFilter === 'menunggu_bayar'
+                      ? 'bg-amber-600 text-white border-amber-500 shadow-sm'
+                      : 'bg-neutral-950 text-amber-400 border-neutral-800 hover:text-amber-300'
+                  }`}
+                >
+                  Menunggu Pembayaran ({pendingPaymentOrders.length})
+                </button>
+
+                <button
+                  onClick={() => setOrderFilter('terverifikasi')}
+                  className={`py-2 px-3 rounded-xl border transition-all cursor-pointer ${
+                    orderFilter === 'terverifikasi'
+                      ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                      : 'bg-neutral-950 text-emerald-400 border-neutral-800 hover:text-emerald-300'
+                  }`}
+                >
+                  Pembayaran Terverifikasi ({verifiedOrders.length})
+                </button>
+
+                <button
+                  onClick={() => setOrderFilter('ditolak')}
+                  className={`py-2 px-3 rounded-xl border transition-all cursor-pointer ${
+                    orderFilter === 'ditolak'
+                      ? 'bg-rose-600 text-white border-rose-500 shadow-sm'
+                      : 'bg-neutral-950 text-rose-400 border-neutral-800 hover:text-rose-300'
+                  }`}
+                >
+                  Ditolak ({rejectedOrders.length})
+                </button>
+              </div>
+
+              {/* Filtered Orders List */}
+              <div className="space-y-4">
+                {orders
+                  .filter((ord) => {
+                    const norm = normalizeOrderStatus(ord.paymentStatus);
+                    if (orderFilter === 'menunggu_admin') return norm === 'Menunggu Konfirmasi Admin';
+                    if (orderFilter === 'menunggu_bayar') return norm === 'Menunggu Pembayaran';
+                    if (orderFilter === 'terverifikasi') return norm === 'Pembayaran Terverifikasi' || norm === 'Selesai';
+                    if (orderFilter === 'ditolak') return norm === 'Ditolak';
+                    return true;
+                  })
+                  .filter((ord) => {
+                    if (!orderSearchQuery.trim()) return true;
+                    const q = orderSearchQuery.toLowerCase();
+                    return (
+                      ord.orderNumber.toLowerCase().includes(q) ||
+                      ord.customerName.toLowerCase().includes(q) ||
+                      ord.customerEmail.toLowerCase().includes(q) ||
+                      ord.customerWhatsapp.includes(q)
+                    );
+                  })
+                  .map((ord) => {
+                    const normalized = normalizeOrderStatus(ord.paymentStatus);
+                    const badge = getOrderStatusBadgeInfo(ord.paymentStatus);
+                    const isPendingAdmin = normalized === 'Menunggu Konfirmasi Admin';
+                    const isVerified = normalized === 'Pembayaran Terverifikasi' || normalized === 'Selesai';
+
+                    const buyerWaLink = buildWhatsAppLink(
+                      ord.customerWhatsapp,
+                      `Halo Kak ${ord.customerName}, kami dari Admin ${settings.storeName} terkait pesanan Anda (${ord.orderNumber}).`
+                    );
+
+                    return (
+                      <div 
+                        key={ord.id} 
+                        className={`p-5 rounded-3xl border transition-all space-y-4 text-xs ${
+                          isPendingAdmin
+                            ? 'bg-gradient-to-br from-neutral-900 to-blue-950/20 border-blue-500/50 shadow-lg'
+                            : 'bg-neutral-900 border-neutral-800'
+                        }`}
+                      >
+                        {/* Header Row */}
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3">
+                            <span className="font-mono font-bold text-white text-sm sm:text-base">
+                              {ord.orderNumber}
+                            </span>
+
+                            <span className={`font-mono text-[10px] font-bold px-2.5 py-1 rounded-full border ${badge.badgeBg}`}>
+                              {badge.label.toUpperCase()}
+                            </span>
+
+                            {isPendingAdmin && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-md border border-blue-500/30 animate-pulse">
+                                <span>Perlu Tindakan Verifikasi Mutasi</span>
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="text-[11px] text-neutral-400 font-mono">
+                            {new Date(ord.createdAt).toLocaleString('id-ID')} · via {ord.paymentMethod.replace(/_/g, ' ').toUpperCase()}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-neutral-400 font-mono mt-0.5">
-                          {new Date(ord.createdAt).toLocaleString('id-ID')} · via {ord.paymentMethod.toUpperCase()}
+
+                        {/* Customer & Payment Summary Grid */}
+                        <div className="p-4 bg-neutral-950 rounded-2xl border border-neutral-800/80 grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                          <div>
+                            <span className="text-[10px] text-neutral-500 uppercase font-semibold">Nama Pembeli</span>
+                            <div className="font-bold text-white mt-0.5">{ord.customerName}</div>
+                          </div>
+
+                          <div>
+                            <span className="text-[10px] text-neutral-500 uppercase font-semibold">Email File</span>
+                            <div className="font-mono text-neutral-300 mt-0.5 truncate">{ord.customerEmail}</div>
+                          </div>
+
+                          <div>
+                            <span className="text-[10px] text-neutral-500 uppercase font-semibold">Nomor WhatsApp</span>
+                            <div className="mt-0.5 flex items-center gap-1.5">
+                              <span className="font-mono text-emerald-400">{ord.customerWhatsapp}</span>
+                              <a
+                                href={buyerWaLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1 rounded text-neutral-400 hover:text-emerald-400 hover:bg-neutral-800 transition-colors"
+                                title="Chat Pembeli via WhatsApp"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
+                            </div>
+                          </div>
+
+                          <div>
+                            <span className="text-[10px] text-neutral-500 uppercase font-semibold">Total Tagihan</span>
+                            <div className="font-mono font-black text-emerald-400 text-sm mt-0.5">
+                              {formatIDR(ord.totalAmount)}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Order Items */}
+                        <div className="space-y-1.5 px-1">
+                          <span className="text-[10px] text-neutral-500 uppercase font-semibold">Daftar Produk:</span>
+                          <div className="space-y-1">
+                            {ord.items.map((it, i) => (
+                              <div key={i} className="flex justify-between items-center text-neutral-300 bg-neutral-950/40 p-2 rounded-xl border border-neutral-800/40">
+                                <span className="font-medium">• {it.productTitle}</span>
+                                <div className="flex items-center gap-3">
+                                  <span className="text-[11px] text-neutral-400">
+                                    Metode: {it.deliveryMethod.toUpperCase()}
+                                  </span>
+                                  <span className="font-mono font-bold text-white">{formatIDR(it.price)}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Proof Screenshot (If Uploaded) */}
+                        {ord.proofImageUrl && (
+                          <div className="p-3 bg-neutral-950 rounded-2xl border border-neutral-800 flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              <FileText className="w-4 h-4 text-neutral-400" />
+                              <span className="text-neutral-300">Pembeli Mengunggah Lampiran Bukti Transfer</span>
+                            </div>
+                            <button
+                              onClick={() => setPreviewProofUrl(ord.proofImageUrl || null)}
+                              className="py-1 px-3 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 rounded-lg text-xs font-semibold cursor-pointer"
+                            >
+                              Lihat Bukti Foto
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Rejection Note (If Rejected) */}
+                        {ord.rejectionReason && (
+                          <div className="p-3 bg-rose-950/30 border border-rose-800/60 rounded-xl text-rose-300 text-xs">
+                            <strong>Alasan Penolakan:</strong> {ord.rejectionReason}
+                          </div>
+                        )}
+
+                        {/* Admin Action Bar */}
+                        <div className="pt-3 border-t border-neutral-800 flex flex-wrap items-center justify-between gap-3">
+                          {/* Left: Quick Decision Action Buttons */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            {/* Verify Button (Primary Action) */}
+                            {!isVerified && (
+                              <button
+                                onClick={() => {
+                                  if (confirm(`Apakah Anda sudah mengecek mutasi rekening dan memastikan dana ${formatIDR(ord.totalAmount)} benar-benar masuk?\n\nKlik OK untuk mengubah status menjadi 'Pembayaran Terverifikasi' dan membuka akses produk.`)) {
+                                    updateOrderStatus(ord.id, 'Pembayaran Terverifikasi');
+                                    addToast(`Pesanan ${ord.orderNumber} berhasil diverifikasi! Tautan produk kini aktif.`, 'success');
+                                  }
+                                }}
+                                className="py-2 px-3.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>Verifikasi & Buka Akses Produk</span>
+                              </button>
+                            )}
+
+                            {/* Mark Finished Button */}
+                            {normalized === 'Pembayaran Terverifikasi' && (
+                              <button
+                                onClick={() => {
+                                  updateOrderStatus(ord.id, 'Selesai');
+                                  addToast(`Pesanan ${ord.orderNumber} ditandai sebagai Selesai.`, 'info');
+                                }}
+                                className="py-2 px-3.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>Tandai Selesai</span>
+                              </button>
+                            )}
+
+                            {/* Reject Button */}
+                            {normalized !== 'Ditolak' && (
+                              <button
+                                onClick={() => {
+                                  setRejectOrderModal({
+                                    isOpen: true,
+                                    orderId: ord.id,
+                                    orderNumber: ord.orderNumber,
+                                    reason: 'Dana belum masuk ke mutasi rekening setelah 24 jam'
+                                  });
+                                }}
+                                className="py-2 px-3 bg-neutral-800 hover:bg-rose-900/60 text-rose-300 hover:text-white rounded-xl font-semibold flex items-center gap-1.5 transition-colors cursor-pointer border border-neutral-700 hover:border-rose-700"
+                              >
+                                <XCircle className="w-4 h-4" />
+                                <span>Tolak Pesanan</span>
+                              </button>
+                            )}
+
+                            {/* Preview Buyer Confirmation Page */}
+                            <button
+                              onClick={() => openPaymentConfirmation(ord)}
+                              className="py-2 px-3 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 rounded-xl font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                              title="Buka halaman konfirmasi yang dilihat pembeli"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>Lihat Tampilan Pembeli</span>
+                            </button>
+                          </div>
+
+                          {/* Right: Manual Status Dropdown */}
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-neutral-400">Ubah Status Manual:</span>
+                            <select
+                              value={ord.paymentStatus}
+                              onChange={(e) => {
+                                const newStat = e.target.value as PaymentStatus;
+                                updateOrderStatus(ord.id, newStat);
+                                addToast(`Status ${ord.orderNumber} diubah ke ${newStat}`, 'info');
+                              }}
+                              className="bg-neutral-950 border border-neutral-700 text-white rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer focus:outline-none focus:border-emerald-500"
+                            >
+                              <option value="Menunggu Pembayaran">Menunggu Pembayaran</option>
+                              <option value="Menunggu Konfirmasi Admin">Menunggu Konfirmasi Admin</option>
+                              <option value="Pembayaran Terverifikasi">Pembayaran Terverifikasi</option>
+                              <option value="Selesai">Selesai</option>
+                              <option value="Ditolak">Ditolak</option>
+                            </select>
+                          </div>
                         </div>
                       </div>
+                    );
+                  })}
 
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-neutral-400">Status Pembayaran:</span>
-                        <select
-                          value={ord.paymentStatus}
-                          onChange={(e) => updateOrderStatus(ord.id, e.target.value as PaymentStatus)}
-                          className="bg-neutral-950 border border-neutral-700 text-white rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer"
-                        >
-                          <option value="pending">PENDING (Menunggu)</option>
-                          <option value="paid">LUNAS (PAID)</option>
-                          <option value="failed">FAILED (Gagal)</option>
-                          <option value="cancelled">CANCELLED (Batal)</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="p-3 bg-neutral-950 rounded-2xl border border-neutral-800 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                      <div>
-                        <span className="text-[10px] text-neutral-500 uppercase">Customer:</span>
-                        <div className="font-bold text-white">{ord.customerName}</div>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-neutral-500 uppercase">Email File:</span>
-                        <div className="font-mono text-neutral-300">{ord.customerEmail}</div>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-neutral-500 uppercase">WhatsApp:</span>
-                        <div className="font-mono text-emerald-400">{ord.customerWhatsapp}</div>
-                      </div>
-                    </div>
-
-                    {/* Order items */}
-                    <div className="space-y-1">
-                      {ord.items.map((it, i) => (
-                        <div key={i} className="flex justify-between text-neutral-300">
-                          <span>• {it.productTitle}</span>
-                          <span className="font-mono font-bold">{formatIDR(it.price)}</span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="pt-2 border-t border-neutral-800 flex justify-between items-center font-bold text-sm">
-                      <span className="text-white">Total Tagihan:</span>
-                      <span className="font-mono text-emerald-400">{formatIDR(ord.totalAmount)}</span>
-                    </div>
-                  </div>
-                ))}
                 {orders.length === 0 && (
-                  <div className="p-8 text-center text-xs text-neutral-500 bg-neutral-900 border border-neutral-800 rounded-3xl">
-                    Belum ada pesanan yang masuk ke database.
+                  <div className="p-12 text-center text-xs text-neutral-500 bg-neutral-900 border border-neutral-800 rounded-3xl space-y-2">
+                    <Package className="w-8 h-8 text-neutral-600 mx-auto" />
+                    <p className="font-bold text-neutral-400 text-sm">Belum Ada Transaksi</p>
+                    <p>Pesanan yang dibuat pembeli saat checkout akan otomatis muncul di halaman ini.</p>
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* Modal Reject Order */}
+          {rejectOrderModal.isOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-neutral-950/80 backdrop-blur-xs animate-in fade-in">
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 max-w-md w-full space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <XCircle className="w-5 h-5 text-rose-500" />
+                    <span>Tolak Pesanan ({rejectOrderModal.orderNumber})</span>
+                  </h3>
+                  <button
+                    onClick={() => setRejectOrderModal({ ...rejectOrderModal, isOpen: false })}
+                    className="p-1 text-neutral-400 hover:text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                
+                <p className="text-xs text-neutral-400">
+                  Tuliskan alasan penolakan yang jelas untuk pembeli (misal: dana belum masuk mutasi, bukti transfer tidak sah, nominal kurang):
+                </p>
+
+                <textarea
+                  rows={3}
+                  value={rejectOrderModal.reason}
+                  onChange={(e) => setRejectOrderModal({ ...rejectOrderModal, reason: e.target.value })}
+                  className="w-full p-3 bg-neutral-950 border border-neutral-800 rounded-xl text-xs text-white"
+                />
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    onClick={() => setRejectOrderModal({ ...rejectOrderModal, isOpen: false })}
+                    className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    onClick={() => {
+                      updateOrderStatus(rejectOrderModal.orderId, 'Ditolak', rejectOrderModal.reason);
+                      setRejectOrderModal({ ...rejectOrderModal, isOpen: false });
+                      addToast(`Pesanan ${rejectOrderModal.orderNumber} ditolak.`, 'error');
+                    }}
+                    className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Tolak Pesanan
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Modal Preview Proof Image */}
+          {previewProofUrl && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-neutral-950/80 backdrop-blur-xs animate-in fade-in">
+              <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-6 max-w-lg w-full space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-white">Pratinjau Bukti Pembayaran</h3>
+                  <button
+                    onClick={() => setPreviewProofUrl(null)}
+                    className="p-1 text-neutral-400 hover:text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="max-h-[60vh] overflow-auto rounded-xl border border-neutral-800 bg-neutral-950 p-2">
+                  <img
+                    src={previewProofUrl}
+                    alt="Bukti Transfer Pembeli"
+                    className="w-full h-auto object-contain mx-auto"
+                  />
+                </div>
+                <div className="flex justify-between items-center text-xs text-neutral-400">
+                  <span>Pastikan mencocokkan nominal dengan mutasi bank Anda.</span>
+                  <button
+                    onClick={() => setPreviewProofUrl(null)}
+                    className="py-1.5 px-4 bg-neutral-800 hover:bg-neutral-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -1665,6 +2121,67 @@ export const AdminPage: React.FC = () => {
                         onChange={(e) => setFounderForm({ ...founderForm, clientSatisfaction: Number(e.target.value) })}
                         className="w-full px-3.5 py-2 bg-neutral-950 border border-neutral-800 rounded-xl text-white font-mono"
                       />
+                    </div>
+                  </div>
+
+                  {/* Skills and Certifications */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block font-semibold text-neutral-300 mb-1">Keahlian & Domain Teknis (1 baris per item)</label>
+                      <textarea
+                        rows={4}
+                        value={founderForm.skillsText}
+                        onChange={(e) => setFounderForm({ ...founderForm, skillsText: e.target.value })}
+                        placeholder="React & Next.js Ecosystem&#10;TypeScript & Node.js&#10;Tailwind CSS"
+                        className="w-full px-3.5 py-2 bg-neutral-950 border border-neutral-800 rounded-xl text-white font-mono text-[11px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-neutral-300 mb-1">Sertifikasi & Kredensial Resmi (1 baris per item)</label>
+                      <textarea
+                        rows={4}
+                        value={founderForm.certificationsText}
+                        onChange={(e) => setFounderForm({ ...founderForm, certificationsText: e.target.value })}
+                        placeholder="Certified Solutions Architect&#10;Professional Web Engineering BNSP"
+                        className="w-full px-3.5 py-2 bg-neutral-950 border border-neutral-800 rounded-xl text-white font-mono text-[11px]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Social & Contact Links */}
+                  <div className="space-y-2 pt-2 border-t border-neutral-800/80">
+                    <span className="block font-bold text-emerald-400 text-xs uppercase tracking-wider">Tautan Profil & Kontak Resmi Founder</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] text-neutral-400 mb-1">LinkedIn URL</label>
+                        <input
+                          type="text"
+                          value={founderForm.socialLinkedin}
+                          onChange={(e) => setFounderForm({ ...founderForm, socialLinkedin: e.target.value })}
+                          placeholder="https://linkedin.com/in/..."
+                          className="w-full px-3 py-1.5 bg-neutral-950 border border-neutral-800 rounded-xl text-white font-mono text-[11px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-neutral-400 mb-1">GitHub URL</label>
+                        <input
+                          type="text"
+                          value={founderForm.socialGithub}
+                          onChange={(e) => setFounderForm({ ...founderForm, socialGithub: e.target.value })}
+                          placeholder="https://github.com/..."
+                          className="w-full px-3 py-1.5 bg-neutral-950 border border-neutral-800 rounded-xl text-white font-mono text-[11px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-neutral-400 mb-1">Instagram URL</label>
+                        <input
+                          type="text"
+                          value={founderForm.socialInstagram}
+                          onChange={(e) => setFounderForm({ ...founderForm, socialInstagram: e.target.value })}
+                          placeholder="https://instagram.com/..."
+                          className="w-full px-3 py-1.5 bg-neutral-950 border border-neutral-800 rounded-xl text-white font-mono text-[11px]"
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -1912,6 +2429,74 @@ export const AdminPage: React.FC = () => {
                     onChange={(e) => setSettingsForm({ ...settingsForm, supportEmail: e.target.value })}
                     className="w-full px-3.5 py-2.5 bg-neutral-950 border border-neutral-800 rounded-xl text-white font-mono"
                   />
+                </div>
+
+                {/* Rekening Bank Resmi Tujuan */}
+                <div className="pt-2 border-t border-neutral-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-400">
+                        Rekening Bank Tujuan Pembayaran Resmi
+                      </h3>
+                      <p className="text-[11px] text-neutral-400">
+                        Nomor rekening yang ditampilkan kepada pembeli pada halaman Konfirmasi Pembayaran.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    {(settingsForm.bankAccounts || [
+                      { bankName: 'BCA (Bank Central Asia)', accountNumber: '8831293819', accountHolder: 'Toriq Al-Fathir' },
+                      { bankName: 'Bank Mandiri', accountNumber: '1370019283912', accountHolder: 'Toriq Al-Fathir' },
+                      { bankName: 'BRI (Bank Rakyat Indonesia)', accountNumber: '020601002938194', accountHolder: 'Toriq Al-Fathir' },
+                      { bankName: 'GoPay / OVO / Dana', accountNumber: '081234567890', accountHolder: 'Toriq Al-Fathir' }
+                    ]).map((acc, idx) => (
+                      <div key={idx} className="p-3 bg-neutral-950 rounded-2xl border border-neutral-800 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                        <div>
+                          <label className="block text-[10px] text-neutral-500 uppercase">Nama Bank / E-Wallet</label>
+                          <input
+                            type="text"
+                            value={acc.bankName}
+                            onChange={(e) => {
+                              const list = [...(settingsForm.bankAccounts || [])];
+                              if (!list[idx]) list[idx] = { ...acc };
+                              list[idx].bankName = e.target.value;
+                              setSettingsForm({ ...settingsForm, bankAccounts: list });
+                            }}
+                            className="w-full p-2 bg-neutral-900 border border-neutral-800 rounded-lg text-white font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-neutral-500 uppercase">Nomor Rekening / HP</label>
+                          <input
+                            type="text"
+                            value={acc.accountNumber}
+                            onChange={(e) => {
+                              const list = [...(settingsForm.bankAccounts || [])];
+                              if (!list[idx]) list[idx] = { ...acc };
+                              list[idx].accountNumber = e.target.value;
+                              setSettingsForm({ ...settingsForm, bankAccounts: list });
+                            }}
+                            className="w-full p-2 bg-neutral-900 border border-neutral-800 rounded-lg text-emerald-400 font-mono font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-neutral-500 uppercase">Atas Nama Pemilik Rekening</label>
+                          <input
+                            type="text"
+                            value={acc.accountHolder}
+                            onChange={(e) => {
+                              const list = [...(settingsForm.bankAccounts || [])];
+                              if (!list[idx]) list[idx] = { ...acc };
+                              list[idx].accountHolder = e.target.value;
+                              setSettingsForm({ ...settingsForm, bankAccounts: list });
+                            }}
+                            className="w-full p-2 bg-neutral-900 border border-neutral-800 rounded-lg text-neutral-200"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
                 {/* Upload Logo & QRIS Section */}

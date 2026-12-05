@@ -8,7 +8,8 @@ import {
   Wallet, 
   MessageCircle, 
   ArrowLeft,
-  AlertCircle
+  AlertCircle,
+  FileCheck2
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { formatIDR, validateEmail, validateIndonesianPhone, buildWhatsAppLink } from '../lib/utils';
@@ -24,8 +25,7 @@ export const CheckoutModal: React.FC = () => {
     cartTotal,
     appliedCoupon,
     createOrder,
-    setCurrentOrder,
-    setPaymentModalState,
+    openPaymentConfirmation,
     settings,
     clearCart
   } = useStore();
@@ -43,33 +43,33 @@ export const CheckoutModal: React.FC = () => {
   const paymentOptions: Array<{ id: PaymentMethod; label: string; icon: string; desc: string }> = [
     { 
       id: 'qris', 
-      label: 'QRIS (Semua E-Wallet & Bank)', 
+      label: 'QRIS Instan (Semua E-Wallet & Bank)', 
       icon: 'qris', 
-      desc: 'BCA, Mandiri, BRI, GoPay, OVO, Dana, ShopeePay & LinkAja' 
+      desc: 'BCA, Mandiri, BRI, BNI, GoPay, OVO, Dana, ShopeePay & LinkAja' 
     },
     { 
       id: 'gopay', 
       label: 'GoPay / E-Wallet', 
       icon: 'wallet', 
-      desc: 'Scan QR GoPay instan dari smartphone' 
+      desc: 'Scan QR barcode GoPay instan dari smartphone' 
     },
     { 
       id: 'bca_va', 
       label: 'BCA Virtual Account', 
       icon: 'bank', 
-      desc: 'Nomor VA otomatis terverifikasi' 
+      desc: 'Nomor VA otomatis terverifikasi 24/7' 
     },
     { 
       id: 'bri_va', 
       label: 'BRI Virtual Account (BRIVA)', 
       icon: 'bank', 
-      desc: 'Transfer via BRImo atau ATM BRI' 
+      desc: 'Transfer via BRImo, ATM BRI, atau Internet Banking' 
     },
     { 
       id: 'mandiri_va', 
       label: 'Mandiri Virtual Account', 
       icon: 'bank', 
-      desc: 'Transfer via Livin by Mandiri' 
+      desc: 'Transfer via Livin by Mandiri atau ATM' 
     }
   ];
 
@@ -119,10 +119,9 @@ export const CheckoutModal: React.FC = () => {
       // Clear shopping cart
       clearCart();
 
-      // Set active order and proceed to payment simulation/gateway view
-      setCurrentOrder(order);
+      // Close checkout modal and navigate immediately to the dedicated Payment Confirmation Page
       setIsCheckoutOpen(false);
-      setPaymentModalState('processing');
+      openPaymentConfirmation(order);
     } catch (err) {
       console.error(err);
       setErrors({ form: 'Maaf, terjadi kendala saat memproses pesanan. Silakan coba kembali beberapa saat lagi.' });
@@ -137,7 +136,7 @@ export const CheckoutModal: React.FC = () => {
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 overflow-y-auto bg-neutral-950/70 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 overflow-y-auto bg-neutral-950/75 backdrop-blur-xs animate-in fade-in duration-200">
       <div 
         className="relative bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-neutral-200"
         onClick={(e) => e.stopPropagation()}
@@ -152,7 +151,7 @@ export const CheckoutModal: React.FC = () => {
           </div>
           <button
             onClick={() => setIsCheckoutOpen(false)}
-            className="p-1.5 rounded-full text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors"
+            className="p-1.5 rounded-full text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer"
             aria-label="Tutup checkout"
           >
             <X className="w-5 h-5" />
@@ -313,7 +312,7 @@ export const CheckoutModal: React.FC = () => {
                       <span className="text-neutral-800 font-medium truncate max-w-xs sm:max-w-sm">
                         {item.product.title}
                       </span>
-                      <span className="font-mono font-bold text-neutral-900 shrink-0 ml-2">
+                      <span className="font-mono font-bold text-neutral-900 shrink-0 ml-2 tabular-nums">
                         {formatIDR(price)}
                       </span>
                     </div>
@@ -324,17 +323,17 @@ export const CheckoutModal: React.FC = () => {
               <div className="border-t border-neutral-200/80 pt-3 space-y-1.5 text-xs">
                 <div className="flex justify-between text-neutral-600">
                   <span>Subtotal</span>
-                  <span className="font-mono">{formatIDR(cartSubtotal)}</span>
+                  <span className="font-mono tabular-nums">{formatIDR(cartSubtotal)}</span>
                 </div>
                 {cartDiscount > 0 && (
                   <div className="flex justify-between text-emerald-700 font-semibold">
                     <span>Diskon Kupon ({appliedCoupon?.code})</span>
-                    <span className="font-mono">-{formatIDR(cartDiscount)}</span>
+                    <span className="font-mono tabular-nums">-{formatIDR(cartDiscount)}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-neutral-900 font-extrabold text-sm pt-2 border-t border-neutral-200">
                   <span>Total Tagihan</span>
-                  <span className="font-mono text-emerald-700 text-base">{formatIDR(cartTotal)}</span>
+                  <span className="font-mono text-emerald-700 text-base tabular-nums">{formatIDR(cartTotal)}</span>
                 </div>
               </div>
             </div>
@@ -345,7 +344,7 @@ export const CheckoutModal: React.FC = () => {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full py-4 px-6 bg-neutral-900 hover:bg-neutral-800 disabled:bg-neutral-400 text-white font-bold text-sm rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-4 px-6 bg-neutral-900 hover:bg-neutral-800 disabled:bg-neutral-400 text-white font-bold text-sm rounded-xl transition-all shadow-md hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-2 cursor-pointer"
             >
               <ShieldCheck className="w-5 h-5 text-emerald-400" />
               <span>

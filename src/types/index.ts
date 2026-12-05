@@ -37,9 +37,19 @@ export interface CartItem {
   addedAt: string;
 }
 
-export type PaymentMethod = 'qris' | 'gopay' | 'bca_va' | 'bri_va' | 'mandiri_va';
+export type PaymentMethod = 'qris' | 'gopay' | 'bca_va' | 'bri_va' | 'mandiri_va' | 'transfer_bank';
 
-export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'expired' | 'cancelled';
+export type PaymentStatus = 
+  | 'Menunggu Pembayaran'
+  | 'Menunggu Konfirmasi Admin'
+  | 'Pembayaran Terverifikasi'
+  | 'Selesai'
+  | 'Ditolak'
+  | 'pending'
+  | 'paid'
+  | 'failed'
+  | 'expired'
+  | 'cancelled';
 
 export interface OrderItem {
   productId: string;
@@ -48,6 +58,12 @@ export interface OrderItem {
   thumbnail: string;
   downloadUrl: string;
   deliveryMethod: DeliveryMethod;
+}
+
+export interface BankAccount {
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
 }
 
 export interface Order {
@@ -71,6 +87,10 @@ export interface Order {
   vaNumber?: string;
   createdAt: string;
   paidAt?: string;
+  verifiedAt?: string;
+  proofImageUrl?: string;
+  rejectionReason?: string;
+  adminNotes?: string;
 }
 
 export interface Coupon {
@@ -104,6 +124,7 @@ export interface StoreSettings {
   midtransServerKeyConfigured?: boolean;
   logoUrl?: string;
   qrisImageUrl?: string;
+  bankAccounts?: BankAccount[];
 }
 
 export interface FounderProfile {

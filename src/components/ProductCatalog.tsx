@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { Search, Filter, SlidersHorizontal, RotateCcw, PackageOpen } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Search, SlidersHorizontal, RotateCcw, PackageOpen, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { ProductCard } from './ProductCard';
 
@@ -14,6 +14,9 @@ export const ProductCatalog: React.FC = () => {
     setSortOption 
   } = useStore();
 
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 8;
+
   const filterTabs = [
     { id: 'all', label: 'Semua Produk' },
     { id: 'website', label: '🌐 Website' },
@@ -24,7 +27,7 @@ export const ProductCatalog: React.FC = () => {
 
   const filteredProducts = useMemo(() => {
     return products
-      .filter((p) => p.status === 'published')
+      .filter((p) => p.status === 'published' || !p.status)
       .filter((p) => {
         // Category filter
         if (selectedCategory !== 'all' && p.category !== selectedCategory) {
@@ -33,10 +36,10 @@ export const ProductCatalog: React.FC = () => {
         // Search query
         if (searchQuery.trim()) {
           const q = searchQuery.toLowerCase().trim();
-          const matchTitle = p.title.toLowerCase().includes(q);
-          const matchDesc = p.shortDescription.toLowerCase().includes(q) || p.fullDescription.toLowerCase().includes(q);
-          const matchCat = p.category.toLowerCase().includes(q);
-          const matchFeatures = p.features.some((f) => f.toLowerCase().includes(q));
+          const matchTitle = (p.title || '').toLowerCase().includes(q);
+          const matchDesc = (p.shortDescription || '').toLowerCase().includes(q) || (p.fullDescription || '').toLowerCase().includes(q);
+          const matchCat = (p.category || '').toLowerCase().includes(q);
+          const matchFeatures = Array.isArray(p.features) && p.features.some((f) => f.toLowerCase().includes(q));
           return matchTitle || matchDesc || matchCat || matchFeatures;
         }
         return true;
@@ -47,22 +50,32 @@ export const ProductCatalog: React.FC = () => {
 
         switch (sortOption) {
           case 'terlaris':
-            return b.soldCount - a.soldCount;
+            return (b.soldCount || 0) - (a.soldCount || 0);
           case 'termurah':
             return priceA - priceB;
           case 'tertinggi':
             return priceB - priceA;
           case 'terbaru':
           default:
-            return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+            return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
         }
       });
   }, [products, selectedCategory, searchQuery, sortOption]);
+
+  // Reset page when category or search changes
+  React.useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedCategory, searchQuery, sortOption]);
+
+  const totalPages = Math.ceil(filteredProducts.length / itemsPerPage) || 1;
+  const startIndex = (currentPage - 1) * itemsPerPage;
+  const currentItems = filteredProducts.slice(startIndex, startIndex + itemsPerPage);
 
   const handleReset = () => {
     setSearchQuery('');
     setSelectedCategory('all');
     setSortOption('terbaru');
+    setCurrentPage(1);
   };
 
   return (
@@ -78,7 +91,7 @@ export const ProductCatalog: React.FC = () => {
             Eksplorasi Produk Digital Siap Pakai
           </h2>
           <p className="text-sm text-neutral-500 mt-1">
-            Gunakan fitur pencarian dan filter untuk menemukan produk yang pas dengan kebutuhan Anda.
+            Gunakan fitur pencarian, filter kategori, dan sorting harga untuk menemukan produk yang pas dengan kebutuhan Anda.
           </p>
         </div>
 
@@ -100,14 +113,14 @@ export const ProductCatalog: React.FC = () => {
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-400 hover:text-neutral-700 font-medium"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-400 hover:text-neutral-700 font-medium cursor-pointer"
                 >
                   Clear
                 </button>
               )}
             </div>
 
-            {/* Sorting Dropdown */}
+            {/* Sorting Dropdown (Terbaru, Populer/Terlaris, Termurah, Tertinggi) */}
             <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
               <span className="text-xs text-neutral-500 font-medium flex items-center gap-1">
                 <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -119,7 +132,7 @@ export const ProductCatalog: React.FC = () => {
                 className="bg-neutral-50 border border-neutral-200 text-neutral-800 text-xs sm:text-sm rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 cursor-pointer font-medium"
               >
                 <option value="terbaru">Terbaru</option>
-                <option value="terlaris">Paling Laris</option>
+                <option value="terlaris">Paling Laris (Populer)</option>
                 <option value="termurah">Harga Termurah</option>
                 <option value="tertinggi">Harga Tertinggi</option>
               </select>
@@ -168,11 +181,52 @@ export const ProductCatalog: React.FC = () => {
 
         {/* Products Grid or Empty State */}
         {filteredProducts.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {filteredProducts.map((product) => (
-              <ProductCard key={product.id} product={product} />
-            ))}
-          </div>
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+              {currentItems.map((product) => (
+                <ProductCard key={product.id} product={product} />
+              ))}
+            </div>
+
+            {/* Pagination Controls (Only if items exceed page size or multiple pages) */}
+            {totalPages > 1 && (
+              <div className="mt-10 flex items-center justify-center gap-2 pt-6 border-t border-neutral-100">
+                <button
+                  onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
+                  disabled={currentPage === 1}
+                  className="p-2 rounded-xl border border-neutral-200 text-neutral-600 hover:bg-neutral-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  aria-label="Halaman sebelumnya"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+
+                <div className="flex items-center gap-1 text-xs font-semibold">
+                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
+                    <button
+                      key={page}
+                      onClick={() => setCurrentPage(page)}
+                      className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
+                        currentPage === page
+                          ? 'bg-neutral-900 text-white font-bold shadow-xs'
+                          : 'text-neutral-700 hover:bg-neutral-100'
+                      }`}
+                    >
+                      {page}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
+                  disabled={currentPage === totalPages}
+                  className="p-2 rounded-xl border border-neutral-200 text-neutral-600 hover:bg-neutral-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  aria-label="Halaman berikutnya"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </>
         ) : (
           <div className="text-center py-16 px-4 bg-neutral-50 rounded-2xl border border-dashed border-neutral-300 max-w-lg mx-auto">
             <PackageOpen className="w-12 h-12 text-neutral-400 mx-auto mb-3" />
