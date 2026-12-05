@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'url';
 import { 
   Product, 
@@ -88,6 +89,7 @@ export interface DatabaseStructure {
   siteConfig: SiteComponentConfig;
   faqs: FaqItem[];
   auditLogs: AuditLog[];
+  adminPasswordHash?: string;
   version: string;
   lastUpdated: string;
 }
@@ -146,6 +148,7 @@ export function initDatabase(): DatabaseStructure {
             siteConfig: parsed.siteConfig || INITIAL_SITE_CONFIG,
             faqs: parsed.faqs || [],
             auditLogs: parsed.auditLogs || [],
+            adminPasswordHash: typeof parsed.adminPasswordHash === 'string' ? parsed.adminPasswordHash : undefined,
             version: parsed.version || '2.0',
             lastUpdated: parsed.lastUpdated || new Date().toISOString()
           });
@@ -189,6 +192,78 @@ export function getDatabase(): DatabaseStructure {
     return initDatabase();
   }
   return inMemoryDb;
+}
+
+export function getPublicDatabase(): Omit<DatabaseStructure, 'adminPasswordHash'> {
+  const db = getDatabase();
+  const { adminPasswordHash: _omitted, ...publicDb } = db;
+  return publicDb;
+}
+
+function hashAdminPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyAdminPasswordHash(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, originalHex] = parts;
+  if (!salt || !originalHex) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const original = Buffer.from(originalHex, 'hex');
+    if (derived.length !== original.length) return false;
+    return crypto.timingSafeEqual(derived, original);
+  } catch {
+    return false;
+  }
+}
+
+export function getAdminAuthMode(): 'env' | 'claimed' | 'unclaimed' {
+  if (process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0) {
+    return 'env';
+  }
+  const db = getDatabase();
+  if (db.adminPasswordHash && db.adminPasswordHash.includes(':')) {
+    return 'claimed';
+  }
+  return 'unclaimed';
+}
+
+export function claimAdminPassword(password: string): boolean {
+  if (getAdminAuthMode() !== 'unclaimed') {
+    return false;
+  }
+  const trimmed = password.trim();
+  if (trimmed.length < 6) {
+    return false;
+  }
+  const db = getDatabase();
+  db.adminPasswordHash = hashAdminPassword(trimmed);
+  addAuditLog('ADMIN_SETUP', 'Admin Gateway', 'Initial administrator passcode claimed and hashed');
+  saveDatabase(db);
+  return true;
+}
+
+export function verifyAdminPasscode(password: string): boolean {
+  const trimmed = password.trim();
+  if (!trimmed) return false;
+
+  const envPass = process.env.ADMIN_PASSCODE?.trim();
+  if (envPass) {
+    const a = crypto.createHash('sha256').update(trimmed).digest();
+    const b = crypto.createHash('sha256').update(envPass).digest();
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  const db = getDatabase();
+  if (db.adminPasswordHash) {
+    return verifyAdminPasswordHash(trimmed, db.adminPasswordHash);
+  }
+
+  return false;
 }
 
 export function addAuditLog(action: string, target: string, details: string) {
@@ -447,6 +522,7 @@ export function importDatabase(data: any): DatabaseStructure | null {
         },
         ...(Array.isArray(db.auditLogs) ? db.auditLogs : current.auditLogs)
       ],
+      adminPasswordHash: current.adminPasswordHash,
       version: '2.0',
       lastUpdated: new Date().toISOString()
     };

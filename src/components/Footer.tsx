@@ -1,10 +1,10 @@
 import React from 'react';
-import { MessageCircle, Mail, Lock, ArrowUp, Instagram, Linkedin, Github } from 'lucide-react';
+import { MessageCircle, Mail, ArrowUp, Instagram, Linkedin, Github } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { buildWhatsAppLink } from '../lib/utils';
 
 export const Footer: React.FC = () => {
-  const { settings, setSelectedCategory, setCurrentView, setIsDeploymentGuideOpen, founder } = useStore();
+  const { settings, setSelectedCategory, setIsDeploymentGuideOpen, founder } = useStore();
 
   const handleNavClick = (sectionId: string, categoryFilter?: string) => {
     if (categoryFilter) {
@@ -178,15 +178,6 @@ export const Footer: React.FC = () => {
                   Panduan Deploy (Rp0)
                 </button>
               </li>
-              <li>
-                <button
-                  onClick={() => setCurrentView('admin')}
-                  className="text-emerald-400 hover:text-emerald-300 font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Admin Dashboard</span>
-                </button>
-              </li>
             </ul>
           </div>
 
@@ -226,16 +217,6 @@ export const Footer: React.FC = () => {
           <p>© 2026 {settings.storeName || 'Toriq Digital Store'}. Seluruh Hak Cipta Dilindungi.</p>
 
           <div className="flex items-center gap-4">
-            <button
-              onClick={() => setCurrentView('admin')}
-              className="hover:text-emerald-400 transition-colors flex items-center gap-1.5 text-[11px] text-neutral-400 cursor-pointer"
-            >
-              <Lock className="w-3 h-3 text-emerald-500" />
-              <span>Admin Toko</span>
-            </button>
-
-            <span aria-hidden="true" className="text-neutral-800">·</span>
-
             <button
               onClick={scrollToTop}
               className="hover:text-neutral-300 transition-colors flex items-center gap-1 text-[11px] cursor-pointer"

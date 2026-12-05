@@ -860,16 +860,6 @@ export const PaymentConfirmationPage: React.FC<PaymentConfirmationPageProps> = (
                 5. Tolak Pesanan ❌
               </button>
             </div>
-
-            <div className="pt-2 border-t border-neutral-800 flex items-center justify-between text-[11px] text-neutral-400">
-              <span>Ingin mencoba dari sisi dashboard admin sesungguhnya?</span>
-              <button
-                onClick={() => setCurrentView('admin')}
-                className="text-emerald-400 hover:text-emerald-300 font-bold underline cursor-pointer"
-              >
-                Buka Panel Admin & Mutasi
-              </button>
-            </div>
           </div>
         )}
 

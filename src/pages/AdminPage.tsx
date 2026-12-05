@@ -60,6 +60,8 @@ const FOUNDER_PHOTO_PRESETS = [
 export const AdminPage: React.FC = () => {
   const {
     setCurrentView,
+    adminToken,
+    setAdminToken,
     products,
     orders,
     coupons,
@@ -107,12 +109,34 @@ export const AdminPage: React.FC = () => {
   });
   const [previewProofUrl, setPreviewProofUrl] = useState<string | null>(null);
 
-  // Authentication State
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return sessionStorage.getItem('toriq_admin_auth') === 'true';
-  });
+  // Authentication State (In-memory Bearer token, never persisted in localStorage/sessionStorage)
+  const isAuthenticated = Boolean(adminToken);
+  const [authMode, setAuthMode] = useState<'checking' | 'env' | 'claimed' | 'unclaimed'>('checking');
   const [passcode, setPasscode] = useState('');
+  const [confirmPasscode, setConfirmPasscode] = useState('');
+  const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState('');
+
+  React.useEffect(() => {
+    if (isAuthenticated) return;
+    let active = true;
+    fetch('/api/admin/auth/status')
+      .then((res) => res.json())
+      .then((json) => {
+        if (!active) return;
+        if (json?.mode === 'env' || json?.mode === 'claimed' || json?.mode === 'unclaimed') {
+          setAuthMode(json.mode);
+        } else {
+          setAuthMode('env');
+        }
+      })
+      .catch(() => {
+        if (active) setAuthMode('env');
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
 
   // Active Console Section
   const [activeSection, setActiveSection] = useState<
@@ -220,23 +244,77 @@ export const AdminPage: React.FC = () => {
   const [isCouponModalOpen, setIsCouponModalOpen] = useState(false);
   const [couponForm, setCouponForm] = useState({ code: '', discountPercent: 15, minPurchase: 50000, validUntil: '2026-12-31' });
 
-  // Handle Sign In
-  const handleLogin = (e: React.FormEvent) => {
+  // Handle Sign In (verified strictly on server)
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const correctPass = import.meta.env.VITE_ADMIN_PASSCODE || 'toriqadmin2026';
-    if (passcode.trim() === correctPass || passcode.trim() === 'toriq2026') {
-      setIsAuthenticated(true);
-      sessionStorage.setItem('toriq_admin_auth', 'true');
-      setAuthError('');
-      addToast('Selamat datang di Panel Manajemen Toriq Digital Store', 'success');
-    } else {
-      setAuthError('Kata sandi salah. Gunakan sandi demo: toriqadmin2026');
+    if (!passcode.trim()) {
+      setAuthError('Masukkan kata sandi terlebih dahulu.');
+      return;
+    }
+    setIsAuthSubmitting(true);
+    setAuthError('');
+    try {
+      const res = await fetch('/api/admin/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passcode })
+      });
+      const json = await res.json();
+      if (res.ok && json.success && json.token) {
+        setAdminToken(json.token);
+        setPasscode('');
+        setAuthError('');
+        addToast('Selamat datang di Panel Manajemen Toriq Digital Store', 'success');
+      } else {
+        setAuthError(json.error || 'Kata sandi salah. Silakan periksa kembali kata sandi Anda.');
+      }
+    } catch {
+      setAuthError('Gagal menghubungi server autentikasi. Coba beberapa saat lagi.');
+    } finally {
+      setIsAuthSubmitting(false);
+    }
+  };
+
+  // Handle First-Run Admin Password Setup (only when server passcode is not yet configured)
+  const handleInitialSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (passcode.trim().length < 6) {
+      setAuthError('Kata sandi minimal 6 karakter.');
+      return;
+    }
+    if (passcode !== confirmPasscode) {
+      setAuthError('Konfirmasi kata sandi tidak cocok.');
+      return;
+    }
+    setIsAuthSubmitting(true);
+    setAuthError('');
+    try {
+      const res = await fetch('/api/admin/auth/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passcode })
+      });
+      const json = await res.json();
+      if (res.ok && json.success && json.token) {
+        setAdminToken(json.token);
+        setPasscode('');
+        setConfirmPasscode('');
+        setAuthError('');
+        addToast('Kata sandi admin berhasil dibuat & sesi aktif!', 'success');
+      } else {
+        setAuthError(json.error || 'Gagal menyimpan kata sandi administrator.');
+      }
+    } catch {
+      setAuthError('Gagal menghubungi server autentikasi. Coba beberapa saat lagi.');
+    } finally {
+      setIsAuthSubmitting(false);
     }
   };
 
   const handleLogout = () => {
-    setIsAuthenticated(false);
-    sessionStorage.removeItem('toriq_admin_auth');
+    setAdminToken(null);
+    setPasscode('');
+    setConfirmPasscode('');
     addToast('Sesi admin telah ditutup', 'info');
   };
 
@@ -537,53 +615,106 @@ export const AdminPage: React.FC = () => {
               <Lock className="w-6 h-6" />
             </div>
             <h1 className="text-xl font-black tracking-tight text-white">
-              Autentikasi Pengelola Sistem
+              {authMode === 'unclaimed'
+                ? 'Atur Kata Sandi Administrator'
+                : 'Autentikasi Pengelola Sistem'}
             </h1>
             <p className="text-xs text-neutral-400 leading-relaxed">
-              Masuk untuk mengelola seluruh basis data, komponen website, transaksi, dan aset digital.
+              {authMode === 'unclaimed'
+                ? 'Buat kata sandi administrator pertama untuk mengamankan panel pengelolaan toko.'
+                : 'Masuk untuk mengelola basis data, katalog produk, transaksi, dan pengaturan toko.'}
             </p>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-xs font-mono font-semibold text-neutral-400 mb-1.5 uppercase">
-                Kata Sandi Akses Administrator
-              </label>
-              <input
-                type="password"
-                placeholder="Masukkan kata sandi master..."
-                value={passcode}
-                onChange={(e) => {
-                  setPasscode(e.target.value);
-                  setAuthError('');
-                }}
-                className="w-full px-4 py-3 bg-neutral-950 border border-neutral-800 focus:border-emerald-500 rounded-xl text-sm font-mono text-white placeholder-neutral-600 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                autoFocus
-              />
+          {authMode === 'checking' ? (
+            <div className="py-8 text-center text-xs font-mono text-neutral-400">
+              Memeriksa status keamanan gateway...
             </div>
-
-            {authError && (
-              <div className="p-3 bg-rose-950/50 border border-rose-800/80 rounded-xl text-xs text-rose-300 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                <span>{authError}</span>
+          ) : authMode === 'unclaimed' ? (
+            <form onSubmit={handleInitialSetup} className="space-y-4">
+              <div>
+                <label className="block text-xs font-mono font-semibold text-neutral-400 mb-1.5 uppercase">
+                  Kata Sandi Administrator Baru
+                </label>
+                <input
+                  type="password"
+                  placeholder="Minimal 6 karakter..."
+                  value={passcode}
+                  onChange={(e) => {
+                    setPasscode(e.target.value);
+                    setAuthError('');
+                  }}
+                  className="w-full px-4 py-3 bg-neutral-950 border border-neutral-800 focus:border-emerald-500 rounded-xl text-sm font-mono text-white placeholder-neutral-600 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  autoFocus
+                />
               </div>
-            )}
 
-            <button
-              type="submit"
-              className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg shadow-emerald-950 cursor-pointer"
-            >
-              Masuk ke Console Pengelola
-            </button>
-          </form>
+              <div>
+                <label className="block text-xs font-mono font-semibold text-neutral-400 mb-1.5 uppercase">
+                  Konfirmasi Kata Sandi
+                </label>
+                <input
+                  type="password"
+                  placeholder="Ulangi kata sandi..."
+                  value={confirmPasscode}
+                  onChange={(e) => {
+                    setConfirmPasscode(e.target.value);
+                    setAuthError('');
+                  }}
+                  className="w-full px-4 py-3 bg-neutral-950 border border-neutral-800 focus:border-emerald-500 rounded-xl text-sm font-mono text-white placeholder-neutral-600 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                />
+              </div>
 
-          {/* Demo Hint */}
-          <div className="p-3.5 bg-neutral-950/80 rounded-2xl border border-neutral-800 text-[11px] text-neutral-400 space-y-1">
-            <span className="font-semibold text-emerald-400">Mode Uji Coba:</span>
-            <p>
-              Kata sandi default adalah: <code className="bg-neutral-800 text-white px-1.5 py-0.5 rounded font-mono font-bold">toriqadmin2026</code>
-            </p>
-          </div>
+              {authError && (
+                <div className="p-3 bg-rose-950/50 border border-rose-800/80 rounded-xl text-xs text-rose-300 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                  <span>{authError}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isAuthSubmitting}
+                className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg shadow-emerald-950 cursor-pointer"
+              >
+                {isAuthSubmitting ? 'Menyimpan...' : 'Simpan & Masuk ke Console'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-mono font-semibold text-neutral-400 mb-1.5 uppercase">
+                  Kata Sandi Akses Administrator
+                </label>
+                <input
+                  type="password"
+                  placeholder="Masukkan kata sandi..."
+                  value={passcode}
+                  onChange={(e) => {
+                    setPasscode(e.target.value);
+                    setAuthError('');
+                  }}
+                  className="w-full px-4 py-3 bg-neutral-950 border border-neutral-800 focus:border-emerald-500 rounded-xl text-sm font-mono text-white placeholder-neutral-600 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  autoFocus
+                />
+              </div>
+
+              {authError && (
+                <div className="p-3 bg-rose-950/50 border border-rose-800/80 rounded-xl text-xs text-rose-300 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                  <span>{authError}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isAuthSubmitting}
+                className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg shadow-emerald-950 cursor-pointer"
+              >
+                {isAuthSubmitting ? 'Memverifikasi...' : 'Masuk ke Console Pengelola'}
+              </button>
+            </form>
+          )}
         </div>
 
         {/* Bottom Status */}

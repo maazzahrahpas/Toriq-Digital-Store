@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShoppingBag, Search, MessageCircle, Menu, X, ShieldCheck, Package, Flame } from 'lucide-react';
+import { ShoppingBag, Search, MessageCircle, Menu, X, Package, Flame } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { buildWhatsAppLink } from '../lib/utils';
 
@@ -9,7 +9,6 @@ export const Navbar: React.FC = () => {
     setIsCartOpen, 
     settings, 
     setIsMyOrdersOpen, 
-    setCurrentView,
     searchQuery,
     setSearchQuery,
     setSelectedCategory
@@ -111,14 +110,6 @@ export const Navbar: React.FC = () => {
             >
               <Package className="w-4 h-4" />
               <span>Pesanan Saya</span>
-            </button>
-            <button
-              onClick={() => setCurrentView('admin')}
-              className="flex items-center gap-1.5 text-xs font-semibold text-neutral-700 hover:text-neutral-950 bg-neutral-100 hover:bg-neutral-200/80 px-2.5 py-1.5 rounded-lg border border-neutral-200 transition-colors cursor-pointer"
-              title="Masuk ke Halaman Pengelola & Database"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Admin</span>
             </button>
           </nav>
 
@@ -280,14 +271,6 @@ export const Navbar: React.FC = () => {
               <MessageCircle className="w-4 h-4" />
               <span>Chat WhatsApp Customer Care</span>
             </a>
-
-            <button
-              onClick={() => { setMobileMenuOpen(false); setCurrentView('admin'); }}
-              className="w-full text-center py-2.5 px-4 bg-neutral-900 text-neutral-100 hover:bg-neutral-800 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>Buka Halaman Khusus Admin & Database</span>
-            </button>
           </div>
         </div>
       )}

@@ -99,11 +99,11 @@ export const DeploymentGuideModal: React.FC = () => {
               </p>
               <div className="bg-neutral-50 p-3 rounded-xl border border-neutral-200 font-mono text-xs space-y-1">
                 <div>VITE_WHATSAPP_NUMBER=6281234567890</div>
-                <div>VITE_ADMIN_PASSCODE=toriqadmin2026</div>
+                <div>ADMIN_PASSCODE=kata_sandi_rahasia_anda</div>
                 <div>PAYMENT_ENVIRONMENT=sandbox</div>
               </div>
               <p className="text-[11px] text-neutral-500">
-                Secret key server tidak boleh berawalan <code>VITE_</code> demi keamanan toko.
+                Secret key server dan <code>ADMIN_PASSCODE</code> tidak boleh berawalan <code>VITE_</code> demi keamanan toko. Halaman pengelola tersembunyi dapat diakses melalui URL <code>/admin</code>.
               </p>
             </div>
 

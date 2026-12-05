@@ -34,9 +34,11 @@ interface ToastItem {
 }
 
 interface StoreContextType {
-  // Page Routing (Dedicated view: store vs full-page admin vs payment confirmation)
+  // Page Routing (Dedicated view: store vs hidden full-page admin vs payment confirmation)
   currentView: 'store' | 'admin' | 'confirmation';
   setCurrentView: (view: 'store' | 'admin' | 'confirmation') => void;
+  adminToken: string | null;
+  setAdminToken: (token: string | null) => void;
 
   // Loading & Sync status
   isInitialLoading: boolean;
@@ -156,13 +158,13 @@ interface StoreContextType {
 const StoreContext = createContext<StoreContextType | undefined>(undefined);
 
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Page Routing: 'store' vs dedicated 'admin' vs 'confirmation'
+  // Page Routing: 'store' vs hidden '/admin' vs 'confirmation'
   const [currentView, setCurrentView] = useState<'store' | 'admin' | 'confirmation'>(() => {
     if (typeof window !== 'undefined') {
-      const path = window.location.pathname;
+      const normalizedPath = window.location.pathname.replace(/\/+$/, '') || '/';
       const hash = window.location.hash;
       const search = window.location.search;
-      if (path.includes('admin') || hash === '#admin' || search.includes('view=admin')) {
+      if (normalizedPath === '/admin' || hash === '#admin' || search.includes('view=admin')) {
         return 'admin';
       }
       if (hash.startsWith('#konfirmasi') || search.includes('view=confirmation')) {
@@ -172,18 +174,63 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return 'store';
   });
 
-  // Sync hash/URL with currentView
+  // In-memory admin Bearer session token (never stored in localStorage/sessionStorage)
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+
+  const getAdminHeaders = useCallback(
+    (includeJson = true): Record<string, string> => {
+      const headers: Record<string, string> = {};
+      if (includeJson) {
+        headers['Content-Type'] = 'application/json';
+      }
+      if (adminToken) {
+        headers['Authorization'] = `Bearer ${adminToken}`;
+      }
+      return headers;
+    },
+    [adminToken]
+  );
+
+  // Sync URL with currentView cleanly without breaking Vercel /admin deep links
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const normalizedPath = window.location.pathname.replace(/\/+$/, '') || '/';
     if (currentView === 'admin') {
-      window.location.hash = '#admin';
+      if (normalizedPath !== '/admin' || window.location.hash === '#admin') {
+        window.history.replaceState(null, '', '/admin');
+      }
     } else if (currentView === 'confirmation') {
       if (!window.location.hash.startsWith('#konfirmasi')) {
         window.location.hash = '#konfirmasi';
       }
-    } else if (window.location.hash === '#admin' || window.location.hash.startsWith('#konfirmasi')) {
-      window.location.hash = '';
+    } else {
+      if (normalizedPath === '/admin' || window.location.hash === '#admin' || window.location.hash.startsWith('#konfirmasi')) {
+        window.history.replaceState(null, '', '/');
+      }
     }
   }, [currentView]);
+
+  // Listen to browser navigation (back/forward or manual hash change to #admin)
+  useEffect(() => {
+    const syncViewFromLocation = () => {
+      const normalizedPath = window.location.pathname.replace(/\/+$/, '') || '/';
+      const hash = window.location.hash;
+      const search = window.location.search;
+      if (normalizedPath === '/admin' || hash === '#admin' || search.includes('view=admin')) {
+        setCurrentView('admin');
+      } else if (hash.startsWith('#konfirmasi') || search.includes('view=confirmation')) {
+        setCurrentView('confirmation');
+      } else {
+        setCurrentView('store');
+      }
+    };
+    window.addEventListener('popstate', syncViewFromLocation);
+    window.addEventListener('hashchange', syncViewFromLocation);
+    return () => {
+      window.removeEventListener('popstate', syncViewFromLocation);
+      window.removeEventListener('hashchange', syncViewFromLocation);
+    };
+  }, []);
 
   // Loading States
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -753,7 +800,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       const res = await fetch('/api/products', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify(newProduct)
       });
       if (res.ok) {
@@ -786,7 +833,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch(`/api/products/${encodeURIComponent(id)}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify(updates)
       });
       broadcastDatabaseSync();
@@ -808,7 +855,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     try {
       await fetch(`/api/products/${encodeURIComponent(id)}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: getAdminHeaders(false)
       });
       broadcastDatabaseSync();
     } catch (err) {
@@ -836,7 +884,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch('/api/portfolio', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify(newProj)
       });
       broadcastDatabaseSync();
@@ -858,7 +906,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch(`/api/portfolio/${encodeURIComponent(id)}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify(updates)
       });
       broadcastDatabaseSync();
@@ -879,7 +927,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     try {
       await fetch(`/api/portfolio/${encodeURIComponent(id)}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: getAdminHeaders(false)
       });
       broadcastDatabaseSync();
     } catch (err) {
@@ -899,7 +948,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch('/api/coupons', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify(newCoupon)
       });
       broadcastDatabaseSync();
@@ -916,7 +965,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     try {
       await fetch(`/api/coupons/${encodeURIComponent(code)}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: getAdminHeaders(false)
       });
       broadcastDatabaseSync();
     } catch (err) {
@@ -938,7 +988,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     try {
       await fetch(`/api/coupons/${encodeURIComponent(code)}/toggle`, {
-        method: 'PATCH'
+        method: 'PATCH',
+        headers: getAdminHeaders(false)
       });
       broadcastDatabaseSync();
     } catch (err) {
@@ -969,7 +1020,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch('/api/founder', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify(updates)
       });
       broadcastDatabaseSync();
@@ -991,7 +1042,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch('/api/site-config', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify(updates)
       });
       broadcastDatabaseSync();
@@ -1013,7 +1064,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch('/api/settings', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify(updates)
       });
       broadcastDatabaseSync();
@@ -1037,7 +1088,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch('/api/faqs', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify(newFaq)
       });
     } catch (err) {
@@ -1053,7 +1104,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch(`/api/faqs/${encodeURIComponent(id)}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify(updates)
       });
     } catch (err) {
@@ -1068,7 +1119,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     try {
       await fetch(`/api/faqs/${encodeURIComponent(id)}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: getAdminHeaders(false)
       });
     } catch (err) {
       console.error('Failed to delete FAQ on server:', err);
@@ -1107,7 +1159,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Update server permanent storage
       const res = await fetch('/api/data', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify(db)
       });
 
@@ -1151,7 +1203,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const resetDatabaseToDefaults = async () => {
     try {
-      const res = await fetch('/api/reset-defaults', { method: 'POST' });
+      const res = await fetch('/api/reset-defaults', {
+        method: 'POST',
+        headers: getAdminHeaders(false)
+      });
       if (res.ok) {
         const json = await res.json();
         if (json.data) {
@@ -1194,6 +1249,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       value={{
         currentView,
         setCurrentView,
+        adminToken,
+        setAdminToken,
         isInitialLoading,
         isSyncing,
         refreshDataFromServer,
