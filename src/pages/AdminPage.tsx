@@ -280,10 +280,14 @@ export const AdminPage: React.FC = () => {
     if (res.status === 400 && json.error?.includes('belum diatur')) {
       setAuthMode('unclaimed');
     }
+    const plainHint =
+      !json.error && rawText && !rawText.trim().startsWith('<')
+        ? ` (${rawText.trim().slice(0, 120)})`
+        : '';
     setAuthError(
       json.error ||
         (res.status >= 500
-          ? `Server autentikasi bermasalah (HTTP ${res.status}).`
+          ? `Server autentikasi bermasalah (HTTP ${res.status})${plainHint}.`
           : 'Kata sandi salah. Silakan periksa kembali kata sandi Anda.')
     );
   };

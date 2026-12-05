@@ -27,9 +27,31 @@ import {
   INITIAL_AUDIT_LOGS 
 } from '../src/data/initialData';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const SEED_DATA_DIR = path.resolve(__dirname, '../data');
+function resolveSeedDataDir(): string {
+  const candidates: string[] = [
+    path.resolve(process.cwd(), 'data'),
+    '/var/task/data'
+  ];
+
+  try {
+    if (typeof import.meta !== 'undefined' && import.meta.url) {
+      const currentDir = path.dirname(fileURLToPath(import.meta.url));
+      candidates.push(path.resolve(currentDir, '../data'));
+      candidates.push(path.resolve(currentDir, 'data'));
+    }
+  } catch {
+    // Ignore if import.meta.url is unavailable in bundled/CJS runtimes
+  }
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return candidates[0];
+}
+
+const SEED_DATA_DIR = resolveSeedDataDir();
 const SEED_DB_FILE = path.join(SEED_DATA_DIR, 'store_database.json');
 
 const isServerless = Boolean(

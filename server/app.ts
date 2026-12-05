@@ -32,18 +32,32 @@ import {
 } from './db';
 import { generateSitemapXml } from '../src/lib/sitemap';
 
-dotenv.config({ path: '.env.local' });
-dotenv.config();
+try {
+  dotenv.config({ path: '.env.local' });
+  dotenv.config();
+} catch {
+  // Ignore missing .env files in serverless environments
+}
 
 // Initialize database (loads from disk or seeds from initial data)
-initDatabase();
+try {
+  initDatabase();
+} catch (err) {
+  console.error('[DATABASE INIT ERROR]', err);
+}
 
 export const app = express();
 
 // Guard against serverless runtimes (e.g., Vercel) that pre-parse req.body before Express
 app.use((req, _res, next) => {
   if (req.body !== undefined) {
-    if (typeof req.body === 'string') {
+    if (Buffer.isBuffer(req.body)) {
+      try {
+        req.body = JSON.parse(req.body.toString('utf-8'));
+      } catch {
+        // leave as buffer
+      }
+    } else if (typeof req.body === 'string') {
       try {
         req.body = JSON.parse(req.body);
       } catch {
@@ -70,73 +84,209 @@ app.use('/api', (_req, res, next) => {
   next();
 });
 
+function maskCredentialValue(value: unknown): string {
+  if (typeof value !== 'string') {
+    return value === undefined ? '<undefined>' : `<non-string:${typeof value}>`;
+  }
+  const len = value.length;
+  if (len === 0) return '<empty:len=0>';
+  if (len <= 4) return `${'*'.repeat(len)} (len=${len}, trimmedLen=${value.trim().length})`;
+  const middleLen = Math.min(Math.max(len - 2, 2), 10);
+  return `${value[0]}${'*'.repeat(middleLen)}${value[len - 1]} (len=${len}, trimmedLen=${value.trim().length})`;
+}
+
+function maskBearerHeader(headerVal: unknown): string {
+  if (typeof headerVal !== 'string' || !headerVal.trim()) return '<none>';
+  const trimmed = headerVal.trim();
+  if (!trimmed.startsWith('Bearer ')) return `<non-bearer:len=${trimmed.length}>`;
+  const token = trimmed.slice(7).trim();
+  if (!token) return '<bearer-empty>';
+  if (token.length <= 10) return `Bearer *** (len=${token.length})`;
+  return `Bearer ${token.slice(0, 6)}...***...${token.slice(-4)} (len=${token.length})`;
+}
+
+// Log incoming authentication requests with masked credentials for payload vs backend diagnostics
+app.use('/api/admin/auth', (req, res, next) => {
+  const startedAt = Date.now();
+  const bodyObj =
+    req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)
+      ? (req.body as Record<string, unknown>)
+      : null;
+
+  const maskedPayload = bodyObj
+    ? {
+        keys: Object.keys(bodyObj),
+        password: 'password' in bodyObj ? maskCredentialValue(bodyObj.password) : '<not-provided>',
+        passcode: 'passcode' in bodyObj ? maskCredentialValue(bodyObj.passcode) : '<not-provided>'
+      }
+    : {
+        bodyType: Buffer.isBuffer(req.body) ? 'Buffer' : typeof req.body,
+        hasBody: req.body !== undefined
+      };
+
+  let authMode: string = 'unknown';
+  try {
+    authMode = getAdminAuthMode();
+  } catch (err: any) {
+    authMode = `error:${err?.message || 'unknown'}`;
+  }
+
+  console.log('[AUTH REQUEST]', {
+    method: req.method,
+    originalUrl: req.originalUrl,
+    path: req.path,
+    contentType: req.headers['content-type'] || '<none>',
+    authorization: maskBearerHeader(req.headers.authorization),
+    authMode,
+    envPassConfigured: Boolean(getConfiguredEnvPasscode()),
+    payload: maskedPayload
+  });
+
+  res.on('finish', () => {
+    console.log('[AUTH RESPONSE]', {
+      method: req.method,
+      path: req.path,
+      statusCode: res.statusCode,
+      durationMs: Date.now() - startedAt
+    });
+  });
+
+  next();
+});
+
 // In-memory processed webhook signatures for idempotency
 const processedTransactions = new Set<string>();
 
 // In-memory runtime fallback secret for signing admin Bearer tokens
 const RUNTIME_SESSION_KEY = crypto.randomBytes(32).toString('hex');
 
-function getSessionSigningKey(): string {
-  if (process.env.ADMIN_SESSION_SECRET && process.env.ADMIN_SESSION_SECRET.trim()) {
-    return process.env.ADMIN_SESSION_SECRET.trim();
+interface SigningKeyResolution {
+  key: string;
+  source: string;
+}
+
+function resolveSessionSigningKey(): SigningKeyResolution {
+  const adminSessionSecret =
+    typeof process.env.ADMIN_SESSION_SECRET === 'string'
+      ? process.env.ADMIN_SESSION_SECRET.trim()
+      : '';
+  if (adminSessionSecret) {
+    return { key: adminSessionSecret, source: 'env:ADMIN_SESSION_SECRET' };
   }
-  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim()) {
-    return process.env.SESSION_SECRET.trim();
+
+  const sessionSecret =
+    typeof process.env.SESSION_SECRET === 'string'
+      ? process.env.SESSION_SECRET.trim()
+      : '';
+  if (sessionSecret) {
+    return { key: sessionSecret, source: 'env:SESSION_SECRET' };
   }
+
   const envPass = getConfiguredEnvPasscode();
   if (envPass) {
-    return crypto
+    const derived = crypto
       .createHmac('sha256', 'toriq-admin-session-v1')
       .update(envPass)
       .digest('hex');
+    return { key: derived, source: 'env:ADMIN_PASSCODE' };
   }
-  const db = getDatabase();
-  if (db.adminPasswordHash) {
-    return crypto
-      .createHmac('sha256', 'toriq-admin-session-v1')
-      .update(db.adminPasswordHash)
-      .digest('hex');
+
+  try {
+    const db = getDatabase();
+    if (typeof db?.adminPasswordHash === 'string' && db.adminPasswordHash.trim().length > 0) {
+      const derived = crypto
+        .createHmac('sha256', 'toriq-admin-session-v1')
+        .update(db.adminPasswordHash.trim())
+        .digest('hex');
+      return { key: derived, source: 'db:adminPasswordHash' };
+    }
+  } catch (err: any) {
+    console.error('[AUTH DEBUG][resolveSessionSigningKey] Failed reading db hash, using runtime fallback:', err?.message || err);
   }
-  return RUNTIME_SESSION_KEY;
+
+  return { key: RUNTIME_SESSION_KEY, source: 'runtime:ephemeral' };
 }
 
 function issueAdminToken(): string {
+  const { key, source } = resolveSessionSigningKey();
+  const iat = Date.now();
+  const exp = iat + 12 * 60 * 60 * 1000;
   const payload = Buffer.from(
     JSON.stringify({
       role: 'admin',
-      iat: Date.now(),
-      exp: Date.now() + 12 * 60 * 60 * 1000
+      iat,
+      exp
     }),
     'utf-8'
   ).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', getSessionSigningKey())
+    .createHmac('sha256', key)
     .update(payload)
     .digest('hex');
-  return `${payload}.${sig}`;
+  const token = `${payload}.${sig}`;
+  console.log('[AUTH DEBUG][issueAdminToken]', {
+    keySource: source,
+    keyLength: key.length,
+    iat,
+    exp,
+    payloadLength: payload.length,
+    sigLength: sig.length,
+    tokenPreview: `${token.slice(0, 6)}...***...${token.slice(-4)}`
+  });
+  return token;
 }
 
 function verifyAdminToken(token?: string | null): boolean {
-  if (!token || typeof token !== 'string') return false;
+  if (!token || typeof token !== 'string') {
+    console.log('[AUTH DEBUG][verifyAdminToken] Rejected: missing or non-string token');
+    return false;
+  }
   const dotIdx = token.indexOf('.');
-  if (dotIdx <= 0) return false;
+  if (dotIdx <= 0) {
+    console.log('[AUTH DEBUG][verifyAdminToken] Rejected: invalid token separator', { tokenLength: token.length });
+    return false;
+  }
   const payload = token.slice(0, dotIdx);
   const sig = token.slice(dotIdx + 1);
-  if (!payload || !sig) return false;
+  if (!payload || !sig) {
+    console.log('[AUTH DEBUG][verifyAdminToken] Rejected: empty token segment');
+    return false;
+  }
 
   try {
+    const { key, source } = resolveSessionSigningKey();
     const expectedSig = crypto
-      .createHmac('sha256', getSessionSigningKey())
+      .createHmac('sha256', key)
       .update(payload)
       .digest('hex');
     const a = Buffer.from(sig, 'hex');
     const b = Buffer.from(expectedSig, 'hex');
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    if (a.length !== b.length) {
+      console.log('[AUTH DEBUG][verifyAdminToken] Rejected: signature byte length mismatch', {
+        keySource: source,
+        providedBytes: a.length,
+        expectedBytes: b.length
+      });
+      return false;
+    }
+    if (!crypto.timingSafeEqual(a, b)) {
+      console.log('[AUTH DEBUG][verifyAdminToken] Rejected: HMAC signature mismatch', {
+        keySource: source
+      });
       return false;
     }
     const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
-    return decoded?.role === 'admin' && typeof decoded?.exp === 'number' && decoded.exp > Date.now();
-  } catch {
+    const now = Date.now();
+    const valid = decoded?.role === 'admin' && typeof decoded?.exp === 'number' && decoded.exp > now;
+    console.log('[AUTH DEBUG][verifyAdminToken]', {
+      keySource: source,
+      role: decoded?.role,
+      expired: typeof decoded?.exp === 'number' ? decoded.exp <= now : true,
+      valid
+    });
+    return valid;
+  } catch (err: any) {
+    console.error('[AUTH DEBUG][verifyAdminToken] Exception during token verification:', err?.message || err);
     return false;
   }
 }
@@ -207,65 +357,89 @@ app.get('/api/sitemap.xml', sendDynamicSitemap);
  * Admin Authentication Endpoints (No hardcoded client credentials)
  */
 app.get('/api/admin/auth/status', (_req, res) => {
-  const mode = getAdminAuthMode();
-  res.json({
-    success: true,
-    configured: mode !== 'unclaimed',
-    mode
-  });
+  try {
+    const mode = getAdminAuthMode();
+    res.json({
+      success: true,
+      configured: mode !== 'unclaimed',
+      mode
+    });
+  } catch (error: any) {
+    console.error('[AUTH STATUS ERROR]', error);
+    res.status(500).json({
+      success: false,
+      error: error?.message || 'Gagal memeriksa status autentikasi.'
+    });
+  }
 });
 
 app.post('/api/admin/auth/setup', (req, res) => {
-  const { password } = req.body || {};
-  if (typeof password !== 'string' || password.trim().length < 6) {
-    return res.status(400).json({
+  try {
+    const password = req.body?.password ?? req.body?.passcode;
+    if (typeof password !== 'string' || password.trim().length < 6) {
+      return res.status(400).json({
+        success: false,
+        error: 'Kata sandi minimal terdiri dari 6 karakter.'
+      });
+    }
+    if (getAdminAuthMode() !== 'unclaimed') {
+      return res.status(409).json({
+        success: false,
+        error: 'Kata sandi administrator sudah diatur sebelumnya.'
+      });
+    }
+    const claimed = claimAdminPassword(password);
+    if (!claimed) {
+      return res.status(400).json({
+        success: false,
+        error: 'Gagal mengatur kata sandi administrator.'
+      });
+    }
+    return res.json({
+      success: true,
+      token: issueAdminToken()
+    });
+  } catch (error: any) {
+    console.error('[AUTH SETUP ERROR]', error);
+    return res.status(500).json({
       success: false,
-      error: 'Kata sandi minimal terdiri dari 6 karakter.'
+      error: error?.message || 'Gagal memproses setup kata sandi administrator.'
     });
   }
-  if (getAdminAuthMode() !== 'unclaimed') {
-    return res.status(409).json({
-      success: false,
-      error: 'Kata sandi administrator sudah diatur sebelumnya.'
-    });
-  }
-  const claimed = claimAdminPassword(password);
-  if (!claimed) {
-    return res.status(400).json({
-      success: false,
-      error: 'Gagal mengatur kata sandi administrator.'
-    });
-  }
-  return res.json({
-    success: true,
-    token: issueAdminToken()
-  });
 });
 
 app.post('/api/admin/auth/login', (req, res) => {
-  const { password } = req.body || {};
-  if (typeof password !== 'string' || !password.trim()) {
-    return res.status(400).json({
+  try {
+    const password = req.body?.password ?? req.body?.passcode;
+    if (typeof password !== 'string' || !password.trim()) {
+      return res.status(400).json({
+        success: false,
+        error: 'Masukkan kata sandi terlebih dahulu.'
+      });
+    }
+    if (getAdminAuthMode() === 'unclaimed') {
+      return res.status(400).json({
+        success: false,
+        error: 'Kata sandi administrator belum diatur.'
+      });
+    }
+    if (!verifyAdminPasscode(password)) {
+      return res.status(401).json({
+        success: false,
+        error: 'Kata sandi salah. Silakan periksa kembali kata sandi Anda.'
+      });
+    }
+    return res.json({
+      success: true,
+      token: issueAdminToken()
+    });
+  } catch (error: any) {
+    console.error('[AUTH LOGIN ERROR]', error);
+    return res.status(500).json({
       success: false,
-      error: 'Masukkan kata sandi terlebih dahulu.'
+      error: error?.message || 'Terjadi kesalahan saat memverifikasi kata sandi.'
     });
   }
-  if (getAdminAuthMode() === 'unclaimed') {
-    return res.status(400).json({
-      success: false,
-      error: 'Kata sandi administrator belum diatur.'
-    });
-  }
-  if (!verifyAdminPasscode(password)) {
-    return res.status(401).json({
-      success: false,
-      error: 'Kata sandi salah. Silakan periksa kembali kata sandi Anda.'
-    });
-  }
-  return res.json({
-    success: true,
-    token: issueAdminToken()
-  });
 });
 
 app.get('/api/admin/auth/verify', requireAdminAuth, (_req, res) => {
@@ -609,6 +783,25 @@ app.post('/api/payment-webhook', (req, res) => {
     console.error('Webhook error:', error);
     return res.status(500).json({ error: 'Webhook processing failed' });
   }
+});
+
+// Ensure unmatched /api/* routes return JSON instead of HTML 404
+app.use('/api', (_req, res) => {
+  res.status(404).json({
+    success: false,
+    error: 'Endpoint API tidak ditemukan.'
+  });
+});
+
+// Global Express JSON error handler for unexpected body/middleware/route errors
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error('[API UNHANDLED ERROR]', err);
+  if (res.headersSent) return;
+  const status = typeof err?.status === 'number' ? err.status : 500;
+  res.status(status).json({
+    success: false,
+    error: err?.message || 'Terjadi kesalahan internal pada server.'
+  });
 });
 
 export default app;
