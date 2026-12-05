@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Trash2, ShoppingBag, ArrowRight, Tag, ShieldCheck, Check, Sparkles } from 'lucide-react';
+import { X, Trash2, ShoppingBag, ArrowRight, Tag, ShieldCheck } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { formatIDR } from '../lib/utils';
 

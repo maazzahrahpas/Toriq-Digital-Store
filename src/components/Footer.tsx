@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageCircle, Mail, Globe, Shield, Lock, FileText, ArrowUp, Instagram, Linkedin, Github } from 'lucide-react';
+import { MessageCircle, Mail, Lock, ArrowUp, Instagram, Linkedin, Github } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { buildWhatsAppLink } from '../lib/utils';
 

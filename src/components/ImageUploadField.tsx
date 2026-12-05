@@ -1,7 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { 
   Upload, 
-  Image as ImageIcon, 
   Link as LinkIcon, 
   Trash2, 
   RefreshCw, 

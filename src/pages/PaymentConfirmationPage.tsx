@@ -1,29 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import { 
   CheckCircle2, 
-  Clock, 
   AlertTriangle, 
   XCircle, 
   MessageCircle, 
   Copy, 
   Download, 
-  ExternalLink, 
   RefreshCw, 
   ShieldCheck, 
   Lock, 
   Unlock, 
   ArrowLeft, 
   FileText, 
-  Package, 
   Building2, 
   QrCode, 
-  CreditCard, 
-  Wallet, 
   Upload,
   AlertCircle,
   HelpCircle,
-  Sparkles,
-  Share2
+  Sparkles
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { 
@@ -34,7 +28,7 @@ import {
   getOrderStatusBadgeInfo, 
   CanonicalOrderStatus 
 } from '../lib/utils';
-import { Order, PaymentStatus } from '../types';
+import { Order } from '../types';
 
 interface PaymentConfirmationPageProps {
   order?: Order | null;
@@ -47,7 +41,6 @@ export const PaymentConfirmationPage: React.FC<PaymentConfirmationPageProps> = (
 }) => {
   const { 
     currentOrder, 
-    setCurrentOrder, 
     setCurrentView, 
     updateOrderStatus, 
     submitPaymentConfirmation, 
@@ -64,7 +57,7 @@ export const PaymentConfirmationPage: React.FC<PaymentConfirmationPageProps> = (
   const [proofPreview, setProofPreview] = useState<string | null>(null);
   const [senderBankNote, setSenderBankNote] = useState('');
   const [isSubmittingProof, setIsSubmittingProof] = useState(false);
-  const [showDemoToolbar, setShowDemoToolbar] = useState(true);
+  const showDemoToolbar = true;
   const [rejectReasonInput, setRejectReasonInput] = useState('Dana belum masuk ke mutasi rekening setelah 24 jam');
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
 

@@ -122,7 +122,7 @@ export const HeroSection: React.FC = () => {
               {/* Main Showcase Image Frame */}
               <div className="relative rounded-2xl overflow-hidden bg-neutral-900 border border-neutral-200/90 shadow-2xl">
                 <img
-                  src={siteConfig?.heroImage || "/src/assets/images/hero_digital_showcase_1790414729855.jpg"}
+                  src={siteConfig?.heroImage || "/images/hero_digital_showcase_1790414729855.jpg"}
                   alt="Toriq Digital Store Showcase Produk Siap Pakai"
                   referrerPolicy="no-referrer"
                   className="w-full h-auto aspect-16/10 object-cover object-center transform hover:scale-[1.02] transition-transform duration-500"

@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Sparkles, 
   Flame, 
   Clock, 
   Tag, 
@@ -8,8 +7,7 @@ import {
   Check, 
   ArrowRight, 
   CheckCircle2, 
-  PackageCheck,
-  Percent
+  PackageCheck
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { formatIDR } from '../lib/utils';

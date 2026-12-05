@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { MessageCircle, X, Send, CheckCircle2, ShieldCheck, Headphones } from 'lucide-react';
+import { MessageCircle, X, Send, ShieldCheck, Headphones } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { buildWhatsAppLink } from '../lib/utils';
 import founderPhoto from '../assets/images/founder_toriq_profile_1790415750455.jpg';
@@ -31,11 +31,6 @@ export const FloatingWhatsApp: React.FC = () => {
     window.open(url, '_blank');
     setIsOpen(false);
     setCustomMsg('');
-  };
-
-  const handleDirectClick = () => {
-    const url = buildWhatsAppLink(settings.whatsappNumber, defaultMsg);
-    window.open(url, '_blank');
   };
 
   return (

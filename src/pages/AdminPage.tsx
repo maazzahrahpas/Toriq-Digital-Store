@@ -25,14 +25,10 @@ import {
   AlertCircle, 
   Clock, 
   DollarSign, 
-  TrendingUp, 
   ExternalLink, 
   Search, 
-  Copy,
   Server,
   Terminal,
-  Eye,
-  Sliders,
   X,
   XCircle
 } from 'lucide-react';
@@ -44,24 +40,21 @@ import {
   ProductBadge, 
   DeliveryMethod, 
   PaymentStatus, 
-  Coupon, 
-  PortfolioProject, 
-  FaqItem,
-  AuditLog
+  PortfolioProject
 } from '../types';
 import { ImageUploadField } from '../components/ImageUploadField';
 import { GalleryUploadField } from '../components/GalleryUploadField';
 
 const PRODUCT_IMAGE_PRESETS = [
-  { label: 'Website Sekolah', url: '/src/assets/images/product_website_school_1790414745509.jpg' },
-  { label: 'Game Edukasi PAUD', url: '/src/assets/images/product_game_edu_1790414761452.jpg' },
-  { label: 'Template Canva Guru', url: '/src/assets/images/product_canva_teach_1790414780226.jpg' },
-  { label: 'Template PPT Presentasi', url: '/src/assets/images/product_ppt_deck_1790414793667.jpg' },
-  { label: 'Hero Digital Showcase', url: '/src/assets/images/hero_digital_showcase_1790414729855.jpg' }
+  { label: 'Website Sekolah', url: '/images/product_website_school_1790414745509.jpg' },
+  { label: 'Game Edukasi PAUD', url: '/images/product_game_edu_1790414761452.jpg' },
+  { label: 'Template Canva Guru', url: '/images/product_canva_teach_1790414780226.jpg' },
+  { label: 'Template PPT Presentasi', url: '/images/product_ppt_deck_1790414793667.jpg' },
+  { label: 'Hero Digital Showcase', url: '/images/hero_digital_showcase_1790414729855.jpg' }
 ];
 
 const FOUNDER_PHOTO_PRESETS = [
-  { label: 'Foto Toriq Resmi (Jas)', url: '/src/assets/images/founder_toriq_profile_1790415750455.jpg' }
+  { label: 'Foto Toriq Resmi (Jas)', url: '/images/founder_toriq_profile_1790415750455.jpg' }
 ];
 
 export const AdminPage: React.FC = () => {
@@ -89,7 +82,6 @@ export const AdminPage: React.FC = () => {
     updateFounderProfile,
     updateSiteConfig,
     addFaq,
-    updateFaq,
     deleteFaq,
     exportDatabaseJson,
     importDatabaseJson,
@@ -144,8 +136,8 @@ export const AdminPage: React.FC = () => {
     fullDescription: '',
     price: 150000,
     promoPrice: 99000,
-    thumbnail: '/src/assets/images/product_website_school_1790414745509.jpg',
-    gallery: ['/src/assets/images/product_website_school_1790414745509.jpg'] as string[],
+    thumbnail: '/images/product_website_school_1790414745509.jpg',
+    gallery: ['/images/product_website_school_1790414745509.jpg'] as string[],
     deliveryMethod: 'zip' as DeliveryMethod,
     downloadUrl: 'https://drive.google.com/file/d/demo/view',
     demoUrl: '',
@@ -165,7 +157,7 @@ export const AdminPage: React.FC = () => {
     description: '',
     impact: '',
     techStackText: 'Next.js, TypeScript, Tailwind CSS, PostgreSQL',
-    image: '/src/assets/images/product_website_school_1790414745509.jpg',
+    image: '/images/product_website_school_1790414745509.jpg',
     liveUrl: '',
     featured: true
   });
@@ -273,8 +265,8 @@ export const AdminPage: React.FC = () => {
       fullDescription: '',
       price: 150000,
       promoPrice: 99000,
-      thumbnail: '/src/assets/images/product_website_school_1790414745509.jpg',
-      gallery: ['/src/assets/images/product_website_school_1790414745509.jpg'],
+      thumbnail: '/images/product_website_school_1790414745509.jpg',
+      gallery: ['/images/product_website_school_1790414745509.jpg'],
       deliveryMethod: 'zip',
       downloadUrl: 'https://drive.google.com/file/d/demo/view',
       demoUrl: '',
@@ -386,7 +378,7 @@ export const AdminPage: React.FC = () => {
       description: '',
       impact: '',
       techStackText: 'React, TypeScript, Tailwind CSS, API',
-      image: '/src/assets/images/product_website_school_1790414745509.jpg',
+      image: '/images/product_website_school_1790414745509.jpg',
       liveUrl: '',
       featured: true
     });
@@ -1453,7 +1445,7 @@ export const AdminPage: React.FC = () => {
                     <div className="pt-2">
                       <ImageUploadField
                         label="Gambar Banner & Mockup Visual Hero (Kanan Atas)"
-                        value={componentForm.heroImage || '/src/assets/images/hero_digital_showcase_1790414729855.jpg'}
+                        value={componentForm.heroImage || '/images/hero_digital_showcase_1790414729855.jpg'}
                         onChange={(val) => setComponentForm({ ...componentForm, heroImage: val })}
                         helperText="Gambar ilustrasi produk digital yang tampil di sisi kanan banner utama hero."
                         recommendedSize="Rasio 16:10, min. 1000x625px (WebP/JPG)"

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Star, Quote } from 'lucide-react';
+import { Star } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 
 export const TestimonialSection: React.FC = () => {

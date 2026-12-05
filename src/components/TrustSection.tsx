@@ -1,10 +1,6 @@
 import React from 'react';
 import { 
-  CheckCircle2, 
-  Clock, 
   Palette, 
-  Tag, 
-  RefreshCw, 
   MessageCircle, 
   ShieldCheck,
   Download,
@@ -16,7 +12,7 @@ import { useStore } from '../context/StoreContext';
 import { buildWhatsAppLink } from '../lib/utils';
 
 export const TrustSection: React.FC = () => {
-  const { settings, products } = useStore();
+  const { settings } = useStore();
 
   const points = [
     {

@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Upload, Trash2, Plus, AlertCircle, RefreshCw, Eye, Star } from 'lucide-react';
+import { Upload, Trash2, Plus, AlertCircle, RefreshCw, Star } from 'lucide-react';
 
 interface GalleryUploadFieldProps {
   label: string;

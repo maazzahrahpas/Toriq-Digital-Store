@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { buildWhatsAppLink } from '../lib/utils';
-import { PortfolioProject } from '../types';
 
 export const FounderPortfolioSection: React.FC = () => {
   const { 

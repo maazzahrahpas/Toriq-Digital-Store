@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Server, CheckCircle2, Copy, ExternalLink, Terminal, ShieldCheck } from 'lucide-react';
+import { X, Server, Copy, ShieldCheck } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 
 export const DeploymentGuideModal: React.FC = () => {

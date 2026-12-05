@@ -3,7 +3,6 @@ import {
   CheckCircle2, 
   Download, 
   ExternalLink, 
-  FileText, 
   Printer, 
   MessageCircle, 
   X, 

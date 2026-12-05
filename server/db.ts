@@ -28,8 +28,54 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DATA_DIR = path.resolve(__dirname, '../data');
+const SEED_DATA_DIR = path.resolve(__dirname, '../data');
+const SEED_DB_FILE = path.join(SEED_DATA_DIR, 'store_database.json');
+
+const isServerless = Boolean(
+  process.env.VERCEL ||
+  process.env.VERCEL_ENV ||
+  process.env.AWS_LAMBDA_FUNCTION_NAME ||
+  process.env.NOW_REGION
+);
+
+const DATA_DIR = isServerless
+  ? path.join('/tmp', 'toriq-digital-store-data')
+  : SEED_DATA_DIR;
 const DB_FILE = path.join(DATA_DIR, 'store_database.json');
+
+function normalizeAssetUrl(url?: string): string {
+  if (!url) return '';
+  return url.replace(/^\/src\/assets\/images\//, '/images/');
+}
+
+function normalizeDatabaseAssets(db: DatabaseStructure): DatabaseStructure {
+  if (Array.isArray(db.products)) {
+    db.products = db.products.map((p) => ({
+      ...p,
+      thumbnail: normalizeAssetUrl(p.thumbnail),
+      gallery: Array.isArray(p.gallery) ? p.gallery.map((g) => normalizeAssetUrl(g)) : []
+    }));
+  }
+  if (db.founder) {
+    db.founder = {
+      ...db.founder,
+      photo: normalizeAssetUrl(db.founder.photo)
+    };
+  }
+  if (Array.isArray(db.portfolio)) {
+    db.portfolio = db.portfolio.map((proj) => ({
+      ...proj,
+      image: normalizeAssetUrl(proj.image)
+    }));
+  }
+  if (db.siteConfig?.heroImage) {
+    db.siteConfig = {
+      ...db.siteConfig,
+      heroImage: normalizeAssetUrl(db.siteConfig.heroImage)
+    };
+  }
+  return db;
+}
 
 export interface DatabaseStructure {
   products: Product[];
@@ -79,57 +125,61 @@ export function initDatabase(): DatabaseStructure {
     return inMemoryDb;
   }
 
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
+  const candidateFiles = DB_FILE === SEED_DB_FILE
+    ? [DB_FILE]
+    : [DB_FILE, SEED_DB_FILE];
 
-  if (fs.existsSync(DB_FILE)) {
-    try {
-      const raw = fs.readFileSync(DB_FILE, 'utf-8');
-      const parsed = JSON.parse(raw);
-      // Validate that it contains essential keys
-      if (parsed && Array.isArray(parsed.products)) {
-        inMemoryDb = {
-          products: parsed.products || [],
-          orders: parsed.orders || [],
-          coupons: parsed.coupons || [],
-          reviews: parsed.reviews || INITIAL_REVIEWS,
-          settings: parsed.settings || DEFAULT_STORE_SETTINGS,
-          founder: parsed.founder || FOUNDER_PROFILE,
-          portfolio: parsed.portfolio || [],
-          siteConfig: parsed.siteConfig || INITIAL_SITE_CONFIG,
-          faqs: parsed.faqs || [],
-          auditLogs: parsed.auditLogs || [],
-          version: parsed.version || '2.0',
-          lastUpdated: parsed.lastUpdated || new Date().toISOString()
-        };
-        console.log(`[DATABASE] Loaded existing permanent database with ${inMemoryDb.products.length} products and ${inMemoryDb.orders.length} orders.`);
-        return inMemoryDb;
+  for (const filePath of candidateFiles) {
+    if (fs.existsSync(filePath)) {
+      try {
+        const raw = fs.readFileSync(filePath, 'utf-8');
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.products)) {
+          inMemoryDb = normalizeDatabaseAssets({
+            products: parsed.products || [],
+            orders: parsed.orders || [],
+            coupons: parsed.coupons || [],
+            reviews: parsed.reviews || INITIAL_REVIEWS,
+            settings: parsed.settings || DEFAULT_STORE_SETTINGS,
+            founder: parsed.founder || FOUNDER_PROFILE,
+            portfolio: parsed.portfolio || [],
+            siteConfig: parsed.siteConfig || INITIAL_SITE_CONFIG,
+            faqs: parsed.faqs || [],
+            auditLogs: parsed.auditLogs || [],
+            version: parsed.version || '2.0',
+            lastUpdated: parsed.lastUpdated || new Date().toISOString()
+          });
+          console.log(`[DATABASE] Loaded database from ${filePath} (${inMemoryDb.products.length} products, ${inMemoryDb.orders.length} orders).`);
+          if (filePath !== DB_FILE) {
+            saveDatabase(inMemoryDb);
+          }
+          return inMemoryDb;
+        }
+      } catch (err) {
+        console.error(`[DATABASE] Error reading database file ${filePath}:`, err);
       }
-    } catch (err) {
-      console.error('[DATABASE] Error reading existing database file, backing up and reseeding:', err);
     }
   }
 
   // File does not exist yet: create initial database
   console.log('[DATABASE] Initializing new permanent store_database.json from seed data...');
-  inMemoryDb = getDefaultData();
+  inMemoryDb = normalizeDatabaseAssets(getDefaultData());
   saveDatabase(inMemoryDb);
   return inMemoryDb;
 }
 
 export function saveDatabase(data: DatabaseStructure): boolean {
+  data.lastUpdated = new Date().toISOString();
+  inMemoryDb = data;
+
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
-    data.lastUpdated = new Date().toISOString();
-    inMemoryDb = data;
-
     fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2), 'utf-8');
     return true;
   } catch (err) {
-    console.error('[DATABASE] Failed to write database file:', err);
+    console.warn('[DATABASE] Could not persist database file to disk (using in-memory state):', err);
     return false;
   }
 }

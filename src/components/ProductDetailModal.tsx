@@ -9,17 +9,13 @@ import {
   ExternalLink, 
   Sparkles,
   Zap,
-  HelpCircle,
   FileCheck,
   ChevronRight,
-  Clock,
   Layers,
-  FileCode2,
   Quote
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { formatIDR, buildWhatsAppLink } from '../lib/utils';
-import { Product } from '../types';
 
 export const ProductDetailModal: React.FC = () => {
   const { 

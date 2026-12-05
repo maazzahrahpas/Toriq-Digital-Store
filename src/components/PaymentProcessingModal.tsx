@@ -8,7 +8,6 @@ import {
   AlertTriangle, 
   ShieldCheck, 
   RefreshCw,
-  ExternalLink,
   MessageCircle,
   HelpCircle
 } from 'lucide-react';

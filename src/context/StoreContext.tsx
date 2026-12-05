@@ -6,7 +6,6 @@ import {
   Coupon, 
   Review, 
   StoreSettings, 
-  ProductCategory, 
   PaymentStatus,
   PaymentMethod,
   FounderProfile,
@@ -356,7 +355,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       try {
         const cached = localStorage.getItem('toriq_db_cache');
         if (cached) {
-          const db = JSON.parse(cached);
+          const normalizedJson = cached.replaceAll('/src/assets/images/', '/images/');
+          const db = JSON.parse(normalizedJson);
           if (Array.isArray(db.products)) setProducts(db.products);
           if (Array.isArray(db.orders)) setOrders(db.orders);
           if (Array.isArray(db.coupons)) setCoupons(db.coupons);
@@ -437,6 +437,34 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       refreshDataFromServer(true);
     }
   }, [currentView, refreshDataFromServer]);
+
+  // Deep-link support for SEO sitemap URLs (/produk/:slug and /kategori/:category)
+  const hasAppliedDeepLinkRef = useRef(false);
+  useEffect(() => {
+    if (hasAppliedDeepLinkRef.current || products.length === 0 || typeof window === 'undefined') {
+      return;
+    }
+    const pathname = window.location.pathname;
+    if (pathname.startsWith('/produk/')) {
+      const slug = decodeURIComponent(pathname.replace(/^\/produk\//, '').replace(/\/+$/, ''));
+      const matched = products.find(
+        (p) => (p.status === 'published' || !p.status) && p.slug === slug
+      );
+      hasAppliedDeepLinkRef.current = true;
+      if (matched) {
+        setSelectedProduct(matched);
+      }
+    } else if (pathname.startsWith('/kategori/')) {
+      const category = decodeURIComponent(pathname.replace(/^\/kategori\//, '').replace(/\/+$/, ''));
+      hasAppliedDeepLinkRef.current = true;
+      if (category) {
+        setSelectedCategory(category);
+        setTimeout(() => {
+          document.getElementById('katalog')?.scrollIntoView({ behavior: 'smooth' });
+        }, 150);
+      }
+    }
+  }, [products]);
 
   // Sync cart to localStorage (cart is device-specific user session state)
   useEffect(() => {

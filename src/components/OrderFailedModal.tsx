@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle, RefreshCw, MessageCircle, X, ShieldAlert } from 'lucide-react';
+import { RefreshCw, MessageCircle, X, ShieldAlert } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { buildWhatsAppLink } from '../lib/utils';
 

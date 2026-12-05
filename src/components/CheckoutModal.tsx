@@ -3,13 +3,8 @@ import {
   X, 
   ShieldCheck, 
   Lock, 
-  QrCode, 
-  CreditCard, 
-  Wallet, 
   MessageCircle, 
-  ArrowLeft,
-  AlertCircle,
-  FileCheck2
+  AlertCircle
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { formatIDR, validateEmail, validateIndonesianPhone, buildWhatsAppLink } from '../lib/utils';

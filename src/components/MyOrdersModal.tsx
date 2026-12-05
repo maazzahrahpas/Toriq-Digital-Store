@@ -4,12 +4,7 @@ import {
   Search, 
   Package, 
   CheckCircle2, 
-  Clock, 
-  AlertCircle, 
   Download, 
-  ExternalLink,
-  ArrowRight,
-  ShieldCheck,
   Lock,
   MessageCircle
 } from 'lucide-react';
@@ -22,12 +17,10 @@ export const MyOrdersModal: React.FC = () => {
     isMyOrdersOpen, 
     setIsMyOrdersOpen, 
     orders, 
-    openPaymentConfirmation,
-    addToast 
+    openPaymentConfirmation
   } = useStore();
 
   const [query, setQuery] = useState('');
-  const [hasSearched, setHasSearched] = useState(false);
 
   if (!isMyOrdersOpen) return null;
 
@@ -43,7 +36,6 @@ export const MyOrdersModal: React.FC = () => {
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    setHasSearched(true);
   };
 
   const handleOpenConfirmation = (order: Order) => {

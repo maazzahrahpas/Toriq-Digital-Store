@@ -1,4 +1,4 @@
-import { Product, Coupon, Review, StoreSettings, FounderProfile, PortfolioProject, SiteComponentConfig, FaqItem, AuditLog } from '../types';
+import { Product, Coupon, Review, StoreSettings, FounderProfile, PortfolioProject, SiteComponentConfig, AuditLog } from '../types';
 
 export const INITIAL_PRODUCTS: Product[] = [
   {
@@ -14,10 +14,10 @@ export const INITIAL_PRODUCTS: Product[] = [
     discountPercentage: 43,
     rating: 4.9,
     soldCount: 148,
-    thumbnail: '/src/assets/images/product_website_school_1790414745509.jpg',
+    thumbnail: '/images/product_website_school_1790414745509.jpg',
     gallery: [
-      '/src/assets/images/product_website_school_1790414745509.jpg',
-      '/src/assets/images/hero_digital_showcase_1790414729855.jpg'
+      '/images/product_website_school_1790414745509.jpg',
+      '/images/hero_digital_showcase_1790414729855.jpg'
     ],
     benefits: [
       'Meningkatkan kredibilitas & citra profesional institusi pendidikan',
@@ -65,10 +65,10 @@ export const INITIAL_PRODUCTS: Product[] = [
     discountPercentage: 46,
     rating: 4.95,
     soldCount: 312,
-    thumbnail: '/src/assets/images/product_game_edu_1790414761452.jpg',
+    thumbnail: '/images/product_game_edu_1790414761452.jpg',
     gallery: [
-      '/src/assets/images/product_game_edu_1790414761452.jpg',
-      '/src/assets/images/hero_digital_showcase_1790414729855.jpg'
+      '/images/product_game_edu_1790414761452.jpg',
+      '/images/hero_digital_showcase_1790414729855.jpg'
     ],
     benefits: [
       'Membuat suasana belajar anak menjadi seru dan tidak membosankan',
@@ -116,10 +116,10 @@ export const INITIAL_PRODUCTS: Product[] = [
     discountPercentage: 47,
     rating: 4.88,
     soldCount: 520,
-    thumbnail: '/src/assets/images/product_canva_teach_1790414780226.jpg',
+    thumbnail: '/images/product_canva_teach_1790414780226.jpg',
     gallery: [
-      '/src/assets/images/product_canva_teach_1790414780226.jpg',
-      '/src/assets/images/hero_digital_showcase_1790414729855.jpg'
+      '/images/product_canva_teach_1790414780226.jpg',
+      '/images/hero_digital_showcase_1790414729855.jpg'
     ],
     benefits: [
       'Hemat waktu membuat media ajar dari 4 jam menjadi hanya 15 menit',
@@ -166,10 +166,10 @@ export const INITIAL_PRODUCTS: Product[] = [
     discountPercentage: 47,
     rating: 4.92,
     soldCount: 438,
-    thumbnail: '/src/assets/images/product_ppt_deck_1790414793667.jpg',
+    thumbnail: '/images/product_ppt_deck_1790414793667.jpg',
     gallery: [
-      '/src/assets/images/product_ppt_deck_1790414793667.jpg',
-      '/src/assets/images/hero_digital_showcase_1790414729855.jpg'
+      '/images/product_ppt_deck_1790414793667.jpg',
+      '/images/hero_digital_showcase_1790414729855.jpg'
     ],
     benefits: [
       'Membuat presentasi terlihat meyakinkan, elegan, dan profesional',
@@ -216,10 +216,10 @@ export const INITIAL_PRODUCTS: Product[] = [
     discountPercentage: 43,
     rating: 4.86,
     soldCount: 89,
-    thumbnail: '/src/assets/images/product_website_school_1790414745509.jpg',
+    thumbnail: '/images/product_website_school_1790414745509.jpg',
     gallery: [
-      '/src/assets/images/product_website_school_1790414745509.jpg',
-      '/src/assets/images/hero_digital_showcase_1790414729855.jpg'
+      '/images/product_website_school_1790414745509.jpg',
+      '/images/hero_digital_showcase_1790414729855.jpg'
     ],
     benefits: [
       'Meningkatkan persentase pengunjung menjadi pembeli via WhatsApp',
@@ -263,10 +263,10 @@ export const INITIAL_PRODUCTS: Product[] = [
     discountPercentage: 47,
     rating: 4.84,
     soldCount: 205,
-    thumbnail: '/src/assets/images/product_canva_teach_1790414780226.jpg',
+    thumbnail: '/images/product_canva_teach_1790414780226.jpg',
     gallery: [
-      '/src/assets/images/product_canva_teach_1790414780226.jpg',
-      '/src/assets/images/hero_digital_showcase_1790414729855.jpg'
+      '/images/product_canva_teach_1790414780226.jpg',
+      '/images/hero_digital_showcase_1790414729855.jpg'
     ],
     benefits: [
       'Konsisten posting setiap hari tanpa bingung memikirkan desain grafis',
@@ -458,7 +458,7 @@ export const FOUNDER_PROFILE: FounderProfile = {
   name: 'Toriq Al-Fathir, S.Kom.',
   role: 'Founder, Senior Full-Stack Engineer & EdTech Product Architect',
   tagline: 'Membangun Produk Digital Berkualitas Tinggi yang Memberdayakan Pendidik, Siswa, & Pelaku Usaha Indonesia',
-  photo: '/src/assets/images/founder_toriq_profile_1790415750455.jpg',
+  photo: '/images/founder_toriq_profile_1790415750455.jpg',
   bio: 'Berpengalaman lebih dari 7 tahun dalam rekayasa perangkat lunak web modern, instructional system design, dan pengembangan template visual profesional. Berangkat dari kegelisahan melihat guru dan mahasiswa kesulitan menyiapkan media ajar dan presentasi berkualitas, saya mendedikasikan Toriq Digital Store sebagai wadah solusi digital siap pakai yang terjangkau, elegan, dan langsung berdampak nyata bagi produktivitas pengguna.',
   experienceYears: 7,
   completedProjects: 140,
@@ -497,7 +497,7 @@ export const INITIAL_PORTFOLIO: PortfolioProject[] = [
     description: 'Pembangunan portal sekolah modern lengkap dengan sistem PPDB online realtime, modul pembayaran SPP virtual account, dan dashboard nilai rapor siswa.',
     impact: 'Mempersingkat proses pendaftaran siswa baru dari 3 hari menjadi 15 menit dan meningkatkan citra digital sekolah hingga meraih akreditasi A unggul.',
     techStack: ['Next.js', 'TypeScript', 'Tailwind CSS', 'PostgreSQL', 'Midtrans API'],
-    image: '/src/assets/images/product_website_school_1790414745509.jpg',
+    image: '/images/product_website_school_1790414745509.jpg',
     liveUrl: 'https://demo-school.toriqdigitalstore.com',
     featured: true
   },
@@ -510,7 +510,7 @@ export const INITIAL_PORTFOLIO: PortfolioProject[] = [
     description: 'Suite 12 mini game interaktif HTML5 untuk melatih kemampuan fonemik huruf, motorik halus mengenal angka, dan logika dasar spasial anak usia dini.',
     impact: 'Diimplementasikan pada 45+ ruang kelas interaktif smart board dengan retensi belajar siswa meningkat 42% dibanding metode konvensional.',
     techStack: ['HTML5 Canvas', 'Vanilla JS Engine', 'Web Audio API', 'CSS Grid Animations'],
-    image: '/src/assets/images/product_game_edu_1790414761452.jpg',
+    image: '/images/product_game_edu_1790414761452.jpg',
     liveUrl: 'https://demo-game.toriqdigitalstore.com',
     featured: true
   },
@@ -523,7 +523,7 @@ export const INITIAL_PORTFOLIO: PortfolioProject[] = [
     description: 'Penyusunan sistem desain visual terstandar untuk lembar kerja siswa (LKPD), modul ajar tematik, dan infografis presentasi kelas berbasis Canva.',
     impact: 'Diunduh dan digunakan oleh lebih dari 5.000 guru di seluruh Indonesia, menghemat rata-rata 3.5 jam waktu persiapan mengajar tiap pekannya.',
     techStack: ['Canva Pro Developer API', 'SVG Vector Systems', 'Figma Design Tokens'],
-    image: '/src/assets/images/product_canva_teach_1790414780226.jpg',
+    image: '/images/product_canva_teach_1790414780226.jpg',
     liveUrl: 'https://www.canva.com',
     featured: true
   },
@@ -536,7 +536,7 @@ export const INITIAL_PORTFOLIO: PortfolioProject[] = [
     description: 'Arsitektur 90+ slide presentasi visual berdensitas tinggi dengan grafik data otomatis Excel, transisi mikro halus, dan skema warna kontras tinggi.',
     impact: 'Telah membantu 300+ mahasiswa meraih predikat kelulusan cumlaude serta 14 startup lolos pendanaan tahap awal (seed round).',
     techStack: ['Microsoft PowerPoint', 'Google Slides API', 'Excel Data Links'],
-    image: '/src/assets/images/product_ppt_deck_1790414793667.jpg',
+    image: '/images/product_ppt_deck_1790414793667.jpg',
     liveUrl: 'https://drive.google.com',
     featured: true
   }
@@ -549,7 +549,7 @@ export const INITIAL_SITE_CONFIG: SiteComponentConfig = {
   announcementBadge: 'Toko Produk Digital Terpercaya · Akses Instan 24/7',
   primaryCtaText: 'Lihat Produk',
   secondaryCtaText: 'Konsultasi WhatsApp',
-  heroImage: '/src/assets/images/hero_digital_showcase_1790414729855.jpg',
+  heroImage: '/images/hero_digital_showcase_1790414729855.jpg',
   trustPoints: [
     {
       id: 'tp-1',

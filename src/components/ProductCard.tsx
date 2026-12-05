@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Star, ShoppingBag, Eye, Check, ArrowRight } from 'lucide-react';
+import { Star, ShoppingBag, Eye, Check } from 'lucide-react';
 import { Product } from '../types';
 import { formatIDR } from '../lib/utils';
 import { useStore } from '../context/StoreContext';
@@ -9,7 +9,7 @@ interface ProductCardProps {
 }
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
-  const { setSelectedProduct, addToCart, cart, setIsCheckoutOpen, addToast } = useStore();
+  const { setSelectedProduct, addToCart, cart, setIsCheckoutOpen } = useStore();
   const [justAdded, setJustAdded] = useState(false);
 
   const isAlreadyInCart = cart.some((item) => item.product.id === product.id);
