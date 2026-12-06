@@ -463,7 +463,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setSettings({
             ...DEFAULT_STORE_SETTINGS,
             ...data,
-            logoUrl: data.logoUrl ? normalizeAssetPath(data.logoUrl) : undefined,
+            logoUrl: data.logoUrl ? normalizeAssetPath(data.logoUrl) : DEFAULT_STORE_SETTINGS.logoUrl,
             qrisImageUrl: data.qrisImageUrl ? normalizeAssetPath(data.qrisImageUrl) : undefined
           });
         } else {

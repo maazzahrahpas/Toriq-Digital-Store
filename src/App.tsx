@@ -35,9 +35,17 @@ function AppContent() {
         <div className="flex flex-col items-center max-w-sm text-center space-y-5">
           {/* Animated Logo Container */}
           <div className="relative flex items-center justify-center">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-400 flex items-center justify-center shadow-2xl shadow-emerald-500/20">
-              <Database className="w-8 h-8 text-white animate-pulse" />
-            </div>
+            {settings?.logoUrl ? (
+              <img
+                src={settings.logoUrl}
+                alt={settings.storeName || 'Toriq Digital Store'}
+                className="w-16 h-16 rounded-2xl object-cover object-top border-2 border-emerald-500/60 shadow-2xl shadow-emerald-500/20"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-400 flex items-center justify-center shadow-2xl shadow-emerald-500/20">
+                <Database className="w-8 h-8 text-white animate-pulse" />
+              </div>
+            )}
             <div className="absolute -inset-1.5 rounded-2xl bg-emerald-500/30 blur-md -z-10 animate-ping opacity-40"></div>
           </div>
 

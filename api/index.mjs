@@ -403,7 +403,7 @@ var DEFAULT_STORE_SETTINGS = {
   whatsappNumber: "6281234567890",
   supportEmail: "toriqdigitalstore@gmail.com",
   isDemoPaymentMode: true,
-  logoUrl: "",
+  logoUrl: "/assets/aistudio/DSC05731__2__2f2e9aed.jpg",
   qrisImageUrl: "",
   bankAccounts: [
     {

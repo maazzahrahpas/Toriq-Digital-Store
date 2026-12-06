@@ -14,7 +14,7 @@
       "destination": "/api/index?__route=$1"
     },
     {
-      "source": "/((?!api/|assets/|images/|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!api/|assets/|images/|robots\\.txt|sitemap\\.xml|favicon\\.ico|favicon-.*\\.png|apple-touch-icon\\.png|icon-.*\\.png|site\\.webmanifest).*)",
       "destination": "/index.html"
     }
   ]

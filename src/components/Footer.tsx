@@ -39,7 +39,7 @@ export const Footer: React.FC = () => {
                 <img
                   src={settings.logoUrl}
                   alt={settings.storeName}
-                  className="w-8 h-8 rounded-lg object-contain bg-white p-0.5"
+                  className="w-9 h-9 rounded-xl object-cover object-top bg-neutral-800 border border-emerald-500/30 shadow-xs shrink-0"
                 />
               ) : (
                 <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-extrabold text-base">

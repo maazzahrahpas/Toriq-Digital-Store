@@ -48,7 +48,7 @@ export const Navbar: React.FC = () => {
               <img
                 src={settings.logoUrl}
                 alt={settings.storeName || 'Toriq Digital Store'}
-                className="w-9 h-9 rounded-xl object-contain bg-white p-1 border border-neutral-200 shadow-xs"
+                className="w-10 h-10 rounded-xl object-cover object-top bg-neutral-100 border border-emerald-500/30 shadow-xs shrink-0"
               />
             ) : (
               <div className="w-9 h-9 rounded-xl bg-neutral-900 text-white flex items-center justify-center font-extrabold text-lg tracking-wider group-hover:bg-emerald-600 transition-colors shadow-sm">
